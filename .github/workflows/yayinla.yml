@@ -12,8 +12,6 @@ name: Yayinla
 # release-notes.md'den yeniden yazar.
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
