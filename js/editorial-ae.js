@@ -676,8 +676,35 @@
         return cand;
       } catch (eTest) {}
     }
+    var uvBin = null;
+    var uvCands = ["/opt/homebrew/bin/uv", "/usr/local/bin/uv", "uv"];
+    for (var u = 0; u < uvCands.length; u++) {
+      var uc = uvCands[u];
+      if (uc.indexOf(path.sep) !== -1 && !fs.existsSync(uc)) continue;
+      try {
+        cp.execFileSync(uc, ["--version"], { timeout: 5000, stdio: "ignore" });
+        uvBin = uc;
+        break;
+      } catch (eU) {}
+    }
+    setStatus("Faster-Whisper ilk kurulumu yapılıyor (~/.suflo-venv)...");
+    if (uvBin) {
+      await new Promise(function (resolve, reject) {
+        cp.execFile(uvBin, ["venv", "--clear", "--python", "3.12", venvDir], { timeout: 120000 }, function (err, _out, stderr) {
+          if (err) reject(new Error(stderr || err.message));
+          else resolve();
+        });
+      });
+      await new Promise(function (resolve, reject) {
+        cp.execFile(uvBin, ["pip", "install", "--python", venvPy, "faster-whisper"], { timeout: 600000 }, function (err, _out, stderr) {
+          if (err) reject(new Error("faster-whisper kurulamadı: " + (stderr || err.message)));
+          else resolve();
+        });
+      });
+      return venvPy;
+    }
     var basePy = null;
-    var bases = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3", "python3", "python"];
+    var bases = ["python3.12", "python3.11", "python3.13", "/opt/homebrew/bin/python3.12", "/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3", "python3", "python"];
     for (var b = 0; b < bases.length; b++) {
       var bp = bases[b];
       if (bp.indexOf(path.sep) !== -1 && !fs.existsSync(bp)) continue;
@@ -687,10 +714,9 @@
         break;
       } catch (eB) {}
     }
-    if (!basePy) throw new Error("Sistemde Python 3 bulunamadı. Lütfen Python 3 kurup tekrar deneyin.");
-    setStatus("Faster-Whisper ilk kurulumu yapılıyor (~/.suflo-venv, 1-2 dk)...");
+    if (!basePy) throw new Error("Sistemde Python 3 (tercihen 3.12) veya uv bulunamadı.");
     await new Promise(function (resolve, reject) {
-      cp.execFile(basePy, ["-m", "venv", venvDir], { timeout: 120000 }, function (err, _out, stderr) {
+      cp.execFile(basePy, ["-m", "venv", "--clear", venvDir], { timeout: 120000 }, function (err, _out, stderr) {
         if (err) reject(new Error(stderr || err.message));
         else resolve();
       });
