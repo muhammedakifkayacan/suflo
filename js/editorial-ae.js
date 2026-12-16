@@ -175,88 +175,209 @@
     return n < 0 ? 0 : n;
   }
 
+  var BREAK_BEFORE_WORDS = {
+    and:1, but:1, or:1, so:1, because:1, yet:1, although:1, though:1, while:1,
+    when:1, where:1, which:1, who:1, unless:1, until:1, since:1, than:1,
+    ama:1, fakat:1, lakin:1, ancak:1, "çünkü":1, cunku:1, veya:1, yoksa:1,
+    "eğer":1, eger:1, madem:1, hem:1, "üstelik":1, ustelik:1, oysa:1, halbuki:1, yani:1
+  };
+
+  var NO_TRAIL_WORDS = {
+    the:1, a:1, an:1, to:1, in:1, on:1, at:1, of:1, for:1, by:1, with:1, from:1,
+    into:1, onto:1, as:1, is:1, are:1, was:1, were:1, be:1, been:1, am:1,
+    i:1, you:1, he:1, she:1, it:1, we:1, they:1, my:1, your:1, his:1, her:1,
+    our:1, their:1, this:1, that:1, these:1, those:1, not:1, no:1, very:1, too:1, just:1,
+    bir:1, bu:1, "şu":1, su:1, o:1, ve:1, ile:1, "için":1, icin:1, gibi:1, kadar:1,
+    "göre":1, gore:1, "doğru":1, dogru:1, "karşı":1, karsi:1, en:1, "çok":1, cok:1,
+    daha:1, pek:1, "hiç":1, hic:1, her:1, "bazı":1, bazi:1, "tüm":1, tum:1,
+    "bütün":1, butun:1, ne:1, "nasıl":1, nasil:1, neden:1, "niçin":1, nicin:1,
+    ben:1, sen:1, biz:1, siz:1, da:1, de:1, ki:1
+  };
+
+  function splitPhraseBalanced(phrase) {
+    // 1..5 kelimeyse tek ekran
+    if (phrase.length <= 5) {
+      var totChars = 0;
+      for (var ci = 0; ci < phrase.length; ci++) totChars += phrase[ci].text.length;
+      if (phrase.length <= 4 || totChars <= 30) return [phrase];
+    }
+    // Dinamik programlama ile 2-5 kelimelik en dogal alt obeklere bol (5+1 yetim birakma)
+    var n = phrase.length;
+    var dp = new Array(n + 1);
+    var prev = new Array(n + 1);
+    for (var i = 0; i <= n; i++) { dp[i] = 1e9; prev[i] = -1; }
+    dp[0] = 0;
+    for (var endIdx = 1; endIdx <= n; endIdx++) {
+      for (var len = 1; len <= 5; len++) {
+        var stIdx = endIdx - len;
+        if (stIdx < 0 || dp[stIdx] >= 1e9) continue;
+        var chars = 0;
+        for (var k = stIdx; k < endIdx; k++) chars += phrase[k].text.length + 1;
+        var pen = 0;
+        // Tek kelimelik bloklara yuksek ceza (cumle sonu degilse)
+        if (len === 1) pen += (endIdx === n && /[.!?…]$/.test(phrase[endIdx - 1].text)) ? 14 : 60;
+        else if (len === 2) pen += 6;
+        else if (len === 3 || len === 4) pen += 0;
+        else if (len === 5) pen += (chars > 30 ? 12 : 4);
+        if (chars > 34) pen += (chars - 34) * 2;
+        var lastW = phrase[endIdx - 1];
+        var lastLow = lastW.cleanLow;
+        // Blok sonu edat/belirtec ile bitmesin
+        if (endIdx < n && NO_TRAIL_WORDS[lastLow] && !/[,;:—–.!?…]$/.test(lastW.text)) pen += 28;
+        // Virgul/duraklama sonunda kesmek odullendirilir
+        if (endIdx < n && /[,;:—–]$/.test(lastW.text)) pen -= 12;
+        // Sonraki kelime baglacsa oncesinden kesmek odullendirilir
+        if (endIdx < n && BREAK_BEFORE_WORDS[phrase[endIdx].cleanLow]) pen -= 10;
+        // Kelimeler arasi bosluk (pause) varsa kesmek odullendirilir
+        if (endIdx < n) {
+          var gap = phrase[endIdx].start - lastW.end;
+          if (gap >= 0.18) pen -= Math.min(18, gap * 40);
+        }
+        var cost = dp[stIdx] + pen;
+        if (cost < dp[endIdx]) { dp[endIdx] = cost; prev[endIdx] = stIdx; }
+      }
+    }
+    var chunks = [];
+    var cur = n;
+    while (cur > 0) {
+      var p = prev[cur];
+      if (p < 0) { p = Math.max(0, cur - 4); }
+      chunks.unshift(phrase.slice(p, cur));
+      cur = p;
+    }
+    return chunks;
+  }
+
   function buildBlocksFromCues(cues, lang) {
     var allSample = "";
     for (var ci = 0; ci < cues.length; ci++) allSample += " " + String(cues[ci].text || "");
     var isTr = (String(lang || "").toLowerCase().indexOf("tr") === 0) || /[çğıİöşüÇĞÖŞÜ]/.test(allSample);
-    var blocks = [];
-    var idx = 1;
+
+    // Tum cue'lardan kesintisiz kelime akisi cikar (satir kirilimi kaynakli yapay bolunmeleri onle)
+    var stream = [];
     for (var i = 0; i < cues.length; i++) {
       var cue = cues[i];
       var rawText = String(cue.text || "");
-      // *vurgu* isaretlerini kelime bazli haritala
       var emphMap = {};
       var matches = rawText.match(/\*([^*]+)\*/g) || [];
       for (var mi = 0; mi < matches.length; mi++) {
         var inner = matches[mi].replace(/\*/g, "").trim().toLowerCase().split(/\s+/);
         for (var ii = 0; ii < inner.length; ii++) {
-          if (inner[ii]) emphMap[inner[ii].replace(/[.,!?;:"']/g, "")] = true;
+          if (inner[ii]) emphMap[inner[ii].replace(/[.,!?;:"'…—–]/g, "")] = true;
         }
       }
       var hasExplicit = Object.keys(emphMap).length > 0;
       var words = (cue.words && cue.words.length) ? cue.words : null;
       if (!words) {
         var parts = rawText.replace(/\*/g, "").trim().split(/\s+/);
-        var dur = Math.max(0.3, (cue.end || 0) - (cue.start || 0));
-        var step = dur / Math.max(1, parts.length);
+        var cSt = normSec(cue.start);
+        var cEn = Math.max(cSt + 0.3, normSec(cue.end));
+        var step = (cEn - cSt) / Math.max(1, parts.length);
         words = parts.map(function (pw, pi) {
-          return { text: pw, start: cue.start + pi * step, end: cue.start + (pi + 1) * step };
+          return { text: pw, start: cSt + pi * step, end: cSt + (pi + 1) * step };
         });
       }
+      for (var wi = 0; wi < words.length; wi++) {
+        var wObj = words[wi];
+        var wRaw = fixWordText(String(wObj.text || wObj.word || "").replace(/\*/g, "").trim());
+        if (!wRaw) continue;
+        var wStart = normSec(wObj.start);
+        var wEnd = Math.max(wStart + 0.05, normSec(wObj.end || (wStart + 0.25)));
+        var cleanLow = wRaw.replace(/[.,!?;:"'…—–]/g, "").toLowerCase();
+        stream.push({
+          text: wRaw,
+          cleanLow: cleanLow,
+          start: wStart,
+          end: wEnd,
+          explicitEmp: hasExplicit ? !!emphMap[cleanLow] : null,
+          isAr: isArabicText(wRaw)
+        });
+      }
+    }
+    if (!stream.length) return [];
 
-      // 5 kelimeden uzun cue'lari anlamli 4-5 kelimelik bloklara bol
-      for (var wi = 0; wi < words.length; wi += 5) {
-        var slice = words.slice(wi, wi + 5);
-        if (!slice.length) continue;
-        var bStart = normSec(slice[0].start);
-        var bEnd = Math.max(bStart + 0.1, normSec(slice[slice.length - 1].end || (bStart + 0.4)));
-        if (wi + 5 < words.length) {
-          var nextStart = normSec(words[wi + 5].start);
-          if (nextStart > bStart) bEnd = Math.min(bEnd + 0.05, nextStart - 0.02);
-        } else {
-          bEnd = Math.max(bEnd, normSec(cue.end) || bEnd);
+    // 1. Asama: Sert sinirlardan (cumle sonu noktalama, >= 0.35s duraklama, dil degisimi) obeklere ayir
+    var phrases = [];
+    var curPhrase = [];
+    for (var si = 0; si < stream.length; si++) {
+      var w = stream[si];
+      if (curPhrase.length > 0) {
+        var prevW = curPhrase[curPhrase.length - 1];
+        var pause = w.start - prevW.end;
+        var hardPunct = /[.!?…]$/.test(prevW.text);
+        var langSwitch = (w.isAr !== prevW.isAr);
+        var clauseBreak = /[,;:—–]$/.test(prevW.text) && curPhrase.length >= 2;
+        if (hardPunct || pause >= 0.35 || langSwitch || (clauseBreak && pause >= 0.12)) {
+          phrases.push(curPhrase);
+          curPhrase = [];
         }
+      }
+      curPhrase.push(w);
+    }
+    if (curPhrase.length) phrases.push(curPhrase);
 
-        // Acik *vurgu* yoksa otomatik en guclu 1-2 kelimeyi sec
-        var autoEmp = {};
-        if (!hasExplicit) {
-          var scored = [];
-          for (var si = 0; si < slice.length; si++) {
-            var clean = String(slice[si].text || slice[si].word || "").replace(/[.,!?;:"']/g, "");
-            var low = clean.toLowerCase();
-            if (!clean || STOPWORDS[low]) continue;
-            var sc = clean.length + (/[0-9]/.test(clean) ? 6 : 0) + (clean === clean.toUpperCase() && clean.length > 1 ? 5 : 0);
-            scored.push({ idx: si, sc: sc });
-          }
-          scored.sort(function (a, b) { return b.sc - a.sc; });
-          if (scored.length > 0) autoEmp[scored[0].idx] = true;
-          if (scored.length > 1 && slice.length >= 4) autoEmp[scored[1].idx] = true;
-        }
+    // 2. Asama: Uzun obekleri DP ile 2-5 kelimelik dengeli ekranlara bol
+    var slices = [];
+    for (var pi = 0; pi < phrases.length; pi++) {
+      var sub = splitPhraseBalanced(phrases[pi]);
+      for (var qi = 0; qi < sub.length; qi++) {
+        if (sub[qi].length) slices.push(sub[qi]);
+      }
+    }
 
-        var blockWords = [];
-        var blockSample = "";
-        for (var bi = 0; bi < slice.length; bi++) {
-          var wRaw = fixWordText(String(slice[bi].text || slice[bi].word || "").replace(/\*/g, "").trim());
-          if (!wRaw) continue;
-          blockSample += " " + wRaw;
-          var cleanLow = wRaw.replace(/[.,!?;:"']/g, "").toLowerCase();
-          var isEmp = hasExplicit ? !!emphMap[cleanLow] : !!autoEmp[bi];
-          blockWords.push({
-            text: isEmp && !isArabicText(wRaw) ? toUpperForLang(wRaw, isTr) : wRaw,
-            start: Number(Math.max(bStart, normSec(slice[bi].start)).toFixed(3)),
-            is_vurgu: isEmp,
-            rays: isEmp && bi === slice.length - 1
-          });
+    // 3. Asama: Bloklari olustur ve vurgu kelimelerini sec
+    var blocks = [];
+    var idx = 1;
+    for (var bi = 0; bi < slices.length; bi++) {
+      var slice = slices[bi];
+      var bStart = slice[0].start;
+      var bEnd = Math.max(bStart + 0.15, slice[slice.length - 1].end);
+      if (bi + 1 < slices.length) {
+        var nextStart = slices[bi + 1][0].start;
+        if (nextStart > bStart) bEnd = Math.min(bEnd + 0.08, Math.max(bStart + 0.15, nextStart - 0.02));
+      } else {
+        bEnd = bEnd + 0.25;
+      }
+
+      var hasExplicitAny = false;
+      for (var ei = 0; ei < slice.length; ei++) {
+        if (slice[ei].explicitEmp !== null) { hasExplicitAny = true; break; }
+      }
+      var autoEmp = {};
+      if (!hasExplicitAny) {
+        var scored = [];
+        for (var ai = 0; ai < slice.length; ai++) {
+          var cl = slice[ai].cleanLow;
+          if (!cl || STOPWORDS[cl] || NO_TRAIL_WORDS[cl]) continue;
+          var sc = cl.length + (/[0-9]/.test(cl) ? 6 : 0) + (/[.!?]$/.test(slice[ai].text) ? 3 : 0);
+          scored.push({ idx: ai, sc: sc });
         }
-        if (blockWords.length) {
-          blocks.push({
-            id: "B" + (idx < 10 ? "0" : "") + idx,
-            lang: isArabicText(blockSample) ? "ar" : (lang || "en"),
-            end: Number(bEnd.toFixed(3)),
-            words: blockWords
-          });
-          idx++;
-        }
+        scored.sort(function (a, b) { return b.sc - a.sc; });
+        if (scored.length > 0) autoEmp[scored[0].idx] = true;
+        if (scored.length > 1 && slice.length >= 4) autoEmp[scored[1].idx] = true;
+      }
+
+      var blockWords = [];
+      var blockSample = "";
+      for (var wi2 = 0; wi2 < slice.length; wi2++) {
+        var sw = slice[wi2];
+        blockSample += " " + sw.text;
+        var isEmp = hasExplicitAny ? !!sw.explicitEmp : !!autoEmp[wi2];
+        blockWords.push({
+          text: isEmp && !sw.isAr ? toUpperForLang(sw.text, isTr) : sw.text,
+          start: Number(Math.max(bStart, sw.start).toFixed(3)),
+          is_vurgu: isEmp,
+          rays: isEmp && wi2 === slice.length - 1
+        });
+      }
+      if (blockWords.length) {
+        blocks.push({
+          id: "B" + (idx < 10 ? "0" : "") + idx,
+          lang: isArabicText(blockSample) ? "ar" : (lang || "en"),
+          end: Number(bEnd.toFixed(3)),
+          words: blockWords
+        });
+        idx++;
       }
     }
     return blocks;
