@@ -106,7 +106,16 @@
     return /[\u0600-\u06FF]/.test(String(t || ""));
   }
 
+  function toUpperForLang(s, isTr) {
+    var str = String(s || "");
+    if (!isTr) return str.toUpperCase();
+    return str.replace(/i/g, "İ").replace(/ı/g, "I").toLocaleUpperCase("tr-TR");
+  }
+
   function buildBlocksFromCues(cues, lang) {
+    var allSample = "";
+    for (var ci = 0; ci < cues.length; ci++) allSample += " " + String(cues[ci].text || "");
+    var isTr = (String(lang || "").toLowerCase().indexOf("tr") === 0) || /[çğıİöşüÇĞÖŞÜ]/.test(allSample);
     var blocks = [];
     var idx = 1;
     for (var i = 0; i < cues.length; i++) {
@@ -170,7 +179,7 @@
           var cleanLow = wRaw.replace(/[.,!?;:"']/g, "").toLowerCase();
           var isEmp = hasExplicit ? !!emphMap[cleanLow] : !!autoEmp[bi];
           blockWords.push({
-            text: isEmp && !isArabicText(wRaw) ? wRaw.toUpperCase() : wRaw,
+            text: isEmp && !isArabicText(wRaw) ? toUpperForLang(wRaw, isTr) : wRaw,
             start: Number((Number(slice[bi].start) || bStart).toFixed(3)),
             is_vurgu: isEmp,
             rays: isEmp && bi === slice.length - 1
