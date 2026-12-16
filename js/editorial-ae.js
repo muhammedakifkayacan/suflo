@@ -18,6 +18,64 @@
     Arial: { norm: "ArialMT", emp: "Arial-BoldMT" }
   };
 
+  function loadSystemFonts() {
+    var sel = el("ed-ae-font");
+    if (!sel) return;
+    try {
+      var cp = require("child_process");
+      cp.execFile("system_profiler", ["SPFontsDataType", "-json"], { maxBuffer: 16 * 1024 * 1024, timeout: 45000 }, function (err, stdout) {
+        if (err || !stdout) return;
+        try {
+          var data = JSON.parse(stdout);
+          var items = data.SPFontsDataType || [];
+          var famMap = {};
+          for (var i = 0; i < items.length; i++) {
+            var faces = items[i].typefaces || [];
+            for (var j = 0; j < faces.length; j++) {
+              var tf = faces[j];
+              if (tf.enabled === "no") continue;
+              var fam = String(tf.family || "").trim();
+              var ps = String(tf._name || "").trim();
+              var style = String(tf.style || "").toLowerCase();
+              if (!fam || !ps) continue;
+              if (!famMap[fam]) famMap[fam] = { all: [], norm: "", emp: "" };
+              famMap[fam].all.push({ ps: ps, style: style });
+              if (!famMap[fam].norm && (style.indexOf("semibold") !== -1 || style === "regular" || style === "medium")) {
+                famMap[fam].norm = ps;
+              }
+              if (!famMap[fam].emp && (style.indexOf("extrabold") !== -1 || style.indexOf("black") !== -1 || style === "bold" || style.indexOf("heavy") !== -1)) {
+                famMap[fam].emp = ps;
+              }
+            }
+          }
+          var pinned = ["Inter", "Montserrat", "Poppins", "Noto Sans Arabic", "Arial"];
+          var fams = Object.keys(famMap).sort(function (a, b) {
+            var ia = pinned.indexOf(a), ib = pinned.indexOf(b);
+            if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+            return a.localeCompare(b);
+          });
+          if (!fams.length) return;
+          var prevVal = sel.value;
+          sel.innerHTML = "";
+          for (var fi = 0; fi < fams.length; fi++) {
+            var fName = fams[fi];
+            var entry = famMap[fName];
+            var normPs = entry.norm || entry.all[0].ps;
+            var empPs = entry.emp || entry.all[entry.all.length - 1].ps || normPs;
+            var key = "SYS_" + fName;
+            FONT_PAIRS[key] = { norm: normPs, emp: empPs };
+            var opt = document.createElement("option");
+            opt.value = key;
+            opt.textContent = fName + " (" + normPs + ")";
+            sel.appendChild(opt);
+          }
+          if (prevVal && FONT_PAIRS[prevVal]) sel.value = prevVal;
+          else if (FONT_PAIRS["SYS_Inter"]) sel.value = "SYS_Inter";
+        } catch (eParse) {}
+      });
+    } catch (eSys) {}
+  }
+
   var STOPWORDS = {
     the:1, a:1, an:1, and:1, or:1, but:1, in:1, on:1, at:1, to:1, of:1, for:1,
     is:1, are:1, was:1, were:1, be:1, been:1, that:1, this:1, it:1, you:1, we:1,
@@ -250,6 +308,31 @@
       "  }",
       "",
       "  app.beginSuppressDialogs();",
+      "  var ctrlLayer = comp.layers.addNull();",
+      "  ctrlLayer.name = 'SUFLO_CONTROL';",
+      "  ctrlLayer.guideLayer = true;",
+      "  ctrlLayer.label = 11;",
+      "  var fxPos = ctrlLayer.property('Effects').addProperty('ADBE Point Control');",
+      "  fxPos.name = 'Genel Konum';",
+      "  fxPos.property('Point').setValue([COMP_W * 0.5, COMP_H * 0.5]);",
+      "  var fxW = ctrlLayer.property('Effects').addProperty('ADBE Slider Control');",
+      "  fxW.name = 'Kelime Boslugu';",
+      "  fxW.property('Slider').setValue(0);",
+      "  var fxL = ctrlLayer.property('Effects').addProperty('ADBE Slider Control');",
+      "  fxL.name = 'Satir Araligi';",
+      "  fxL.property('Slider').setValue(0);",
+      "  var fxS = ctrlLayer.property('Effects').addProperty('ADBE Slider Control');",
+      "  fxS.name = 'Genel Olcek';",
+      "  fxS.property('Slider').setValue(100);",
+      "  function bindMasterCtrl(layer, wordOffset, lineOffset) {",
+      "    try {",
+      "      layer.property('Transform').property('Position').expression =",
+      "        \"var c=thisComp.layer('SUFLO_CONTROL');var d=c.effect('Genel Konum')('Point')-[thisComp.width/2,thisComp.height/2];\" +",
+      "        \"var w=c.effect('Kelime Boslugu')('Slider')*(\" + wordOffset + \");var l=c.effect('Satir Araligi')('Slider')*(\" + lineOffset + \");value+d+[w,l];\";",
+      "      layer.property('Transform').property('Scale').expression =",
+      "        \"var s=thisComp.layer('SUFLO_CONTROL').effect('Genel Olcek')('Slider')/100;[value[0]*s,value[1]*s];\";",
+      "    } catch (eExpr) {}",
+      "  }",
       "  var createdCount = 0, clampedCount = 0;",
       "  for (var bi = 0; bi < blocks.length; bi++) {",
       "    var blk = blocks[bi], isAr = (blk.lang === 'ar'), wordObjs = [];",
@@ -314,14 +397,17 @@
       "    }",
       "    for (var li = 0; li < lines.length; li++) {",
       "      var ln = lines[li], lw = lineWidths[li], gaps = lineGaps[li], baseY = yCursor;",
+      "      var lineOffset = li - (lines.length - 1) / 2.0;",
       "      if (li < lines.length - 1) yCursor += lineHeights[li + 1];",
       "      if (isAr) {",
       "        var xRight = (COMP_W + lw) * 0.5;",
       "        for (var m = 0; m < ln.length; m++) {",
       "          var wo = ln[m], px = xRight - wo.w;",
+      "          var wordOffset = -(m - (ln.length - 1) / 2.0);",
       "          wo.layer.property('Transform').property('Position').setValue([px, baseY]);",
       "          wo.layer.inPoint = wo.data.start; wo.layer.outPoint = blk.end;",
       "          addBaseEffects(wo.layer, wo.data.start, [px, baseY]);",
+      "          bindMasterCtrl(wo.layer, wordOffset, lineOffset);",
       "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, wo.data.start, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
       "          xRight = px - (m < gaps.length ? gaps[m] : 0); createdCount++;",
       "        }",
@@ -329,15 +415,18 @@
       "        var xLeft = (lines.length === 1) ? (COMP_W - lw) * 0.5 : blockLeft;",
       "        for (var m = 0; m < ln.length; m++) {",
       "          var wo = ln[m];",
+      "          var wordOffset = (m - (ln.length - 1) / 2.0);",
       "          wo.layer.property('Transform').property('Position').setValue([xLeft, baseY]);",
       "          wo.layer.inPoint = wo.data.start; wo.layer.outPoint = blk.end;",
       "          addBaseEffects(wo.layer, wo.data.start, [xLeft, baseY]);",
+      "          bindMasterCtrl(wo.layer, wordOffset, lineOffset);",
       "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, wo.data.start, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
       "          xLeft += wo.w + (m < gaps.length ? gaps[m] : 0); createdCount++;",
       "        }",
       "      }",
       "    }",
       "  }",
+      "  ctrlLayer.moveToBeginning();",
       "  app.project.save(aepFile);",
       "  app.endSuppressDialogs(false);",
       "  var outF = new File(" + JSON.stringify(opts.outPath) + ");",
@@ -449,6 +538,7 @@
   }
 
   function init() {
+    loadSystemFonts();
     var btn = el("ed-ae-run");
     if (btn) btn.addEventListener("click", runEditorialAe);
     Array.prototype.forEach.call(document.querySelectorAll(".ed-ae-swatch"), function (sw) {
