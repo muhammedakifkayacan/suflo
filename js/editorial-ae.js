@@ -696,7 +696,7 @@
         });
       });
       await new Promise(function (resolve, reject) {
-        cp.execFile(uvBin, ["pip", "install", "--python", venvPy, "faster-whisper"], { timeout: 600000 }, function (err, _out, stderr) {
+        cp.execFile(uvBin, ["pip", "install", "--python", venvPy, "faster-whisper", "av<17"], { timeout: 600000 }, function (err, _out, stderr) {
           if (err) reject(new Error("faster-whisper kurulamadı: " + (stderr || err.message)));
           else resolve();
         });
@@ -736,14 +736,37 @@
     var pyScriptPath = path.join(os.tmpdir(), "suflo_fw_align_" + Date.now() + ".py");
     var outJsonPath = path.join(os.tmpdir(), "suflo_fw_out_" + Date.now() + ".json");
     var pyCode = [
-      "import sys, json",
+      "import sys, json, wave",
+      "import numpy as np",
       "from faster_whisper import WhisperModel",
       "wav_path, out_path, lang_arg = sys.argv[1], sys.argv[2], sys.argv[3]",
       "offset = float(sys.argv[4])",
+      "def load_wav_16k(p):",
+      "    try:",
+      "        with wave.open(p, 'rb') as wf:",
+      "            ch = wf.getnchannels()",
+      "            sr = wf.getframerate()",
+      "            sw = wf.getsampwidth()",
+      "            raw = wf.readframes(wf.getnframes())",
+      "        if sw == 2:",
+      "            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0",
+      "        elif sw == 4:",
+      "            arr = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0",
+      "        else:",
+      "            return p",
+      "        if ch > 1:",
+      "            arr = arr.reshape(-1, ch).mean(axis=1)",
+      "        if sr != 16000:",
+      "            n_out = int(round(len(arr) * 16000.0 / sr))",
+      "            arr = np.interp(np.linspace(0, len(arr) - 1, n_out), np.arange(len(arr)), arr).astype(np.float32)",
+      "        return arr",
+      "    except Exception:",
+      "        return p",
+      "audio_in = load_wav_16k(wav_path)",
       "model = WhisperModel('small', device='cpu', compute_type='int8')",
       "kw = {'word_timestamps': True, 'vad_filter': True}",
       "if lang_arg and lang_arg != 'auto': kw['language'] = lang_arg",
-      "segs, info = model.transcribe(wav_path, **kw)",
+      "segs, info = model.transcribe(audio_in, **kw)",
       "cues = []",
       "for s in segs:",
       "    words = []",
