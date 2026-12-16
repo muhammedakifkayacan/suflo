@@ -661,10 +661,122 @@
     return "Adobe After Effects 2027";
   }
 
+  async function ensureFasterWhisperPython(fs, path, cp) {
+    var os = require("os");
+    var venvDir = path.join(os.homedir(), ".suflo-venv");
+    var venvPy = process.platform === "win32"
+      ? path.join(venvDir, "Scripts", "python.exe")
+      : path.join(venvDir, "bin", "python3");
+    var candidates = [venvPy, "/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3", "python"];
+    for (var i = 0; i < candidates.length; i++) {
+      var cand = candidates[i];
+      if (cand.indexOf(path.sep) !== -1 && !fs.existsSync(cand)) continue;
+      try {
+        cp.execFileSync(cand, ["-c", "import faster_whisper"], { timeout: 10000, stdio: "ignore" });
+        return cand;
+      } catch (eTest) {}
+    }
+    var basePy = null;
+    var bases = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3", "python3", "python"];
+    for (var b = 0; b < bases.length; b++) {
+      var bp = bases[b];
+      if (bp.indexOf(path.sep) !== -1 && !fs.existsSync(bp)) continue;
+      try {
+        cp.execFileSync(bp, ["--version"], { timeout: 5000, stdio: "ignore" });
+        basePy = bp;
+        break;
+      } catch (eB) {}
+    }
+    if (!basePy) throw new Error("Sistemde Python 3 bulunamadı. Lütfen Python 3 kurup tekrar deneyin.");
+    setStatus("Faster-Whisper ilk kurulumu yapılıyor (~/.suflo-venv, 1-2 dk)...");
+    await new Promise(function (resolve, reject) {
+      cp.execFile(basePy, ["-m", "venv", venvDir], { timeout: 120000 }, function (err, _out, stderr) {
+        if (err) reject(new Error(stderr || err.message));
+        else resolve();
+      });
+    });
+    await new Promise(function (resolve, reject) {
+      cp.execFile(venvPy, ["-m", "pip", "install", "--quiet", "--upgrade", "pip", "faster-whisper"], { timeout: 600000 }, function (err, _out, stderr) {
+        if (err) reject(new Error("faster-whisper kurulamadı: " + (stderr || err.message)));
+        else resolve();
+      });
+    });
+    return venvPy;
+  }
+
+  async function runFasterWhisperAlign(fs, path, cp, wavPath, lang, offsetSec, existingCues) {
+    var os = require("os");
+    var pyBin = await ensureFasterWhisperPython(fs, path, cp);
+    var pyScriptPath = path.join(os.tmpdir(), "suflo_fw_align_" + Date.now() + ".py");
+    var outJsonPath = path.join(os.tmpdir(), "suflo_fw_out_" + Date.now() + ".json");
+    var pyCode = [
+      "import sys, json",
+      "from faster_whisper import WhisperModel",
+      "wav_path, out_path, lang_arg = sys.argv[1], sys.argv[2], sys.argv[3]",
+      "offset = float(sys.argv[4])",
+      "model = WhisperModel('small', device='cpu', compute_type='int8')",
+      "kw = {'word_timestamps': True, 'vad_filter': True}",
+      "if lang_arg and lang_arg != 'auto': kw['language'] = lang_arg",
+      "segs, info = model.transcribe(wav_path, **kw)",
+      "cues = []",
+      "for s in segs:",
+      "    words = []",
+      "    if s.words:",
+      "        for w in s.words:",
+      "            wt = (w.word or '').strip()",
+      "            if not wt: continue",
+      "            words.append({'text': wt, 'start': round(max(0.0, w.start + offset), 3), 'end': round(max(0.05, w.end + offset), 3)})",
+      "    if words:",
+      "        cues.append({'start': words[0]['start'], 'end': words[-1]['end'], 'text': ' '.join([x['text'] for x in words]), 'words': words})",
+      "with open(out_path, 'w', encoding='utf-8') as f:",
+      "    json.dump({'language': getattr(info, 'language', lang_arg or 'en'), 'cues': cues}, f, ensure_ascii=False)"
+    ].join("\n");
+    fs.writeFileSync(pyScriptPath, pyCode, "utf8");
+    var langArg = (lang && /^[a-z]{2}$/i.test(lang)) ? lang.toLowerCase() : "auto";
+    setStatus("Faster-Whisper ses dalgasını analiz ediyor...");
+    try {
+      await new Promise(function (resolve, reject) {
+        cp.execFile(pyBin, [pyScriptPath, wavPath, outJsonPath, langArg, String(offsetSec || 0)], { timeout: 600000, maxBuffer: 16 * 1024 * 1024 }, function (err, _out, stderr) {
+          if (err) reject(new Error("Faster-Whisper hatası: " + (stderr || err.message)));
+          else resolve();
+        });
+      });
+      var parsed = JSON.parse(fs.readFileSync(outJsonPath, "utf8"));
+      var fwCues = parsed.cues || [];
+      if (existingCues && existingCues.length) {
+        var emphSet = {};
+        for (var i = 0; i < existingCues.length; i++) {
+          var m = String(existingCues[i].text || "").match(/\*([^*]+)\*/g) || [];
+          for (var j = 0; j < m.length; j++) {
+            var parts = m[j].replace(/\*/g, "").trim().toLowerCase().split(/\s+/);
+            for (var k = 0; k < parts.length; k++) {
+              var cl = parts[k].replace(/[.,!?;:"'…—–]/g, "");
+              if (cl) emphSet[cl] = true;
+            }
+          }
+        }
+        if (Object.keys(emphSet).length) {
+          for (var ci = 0; ci < fwCues.length; ci++) {
+            fwCues[ci].text = (fwCues[ci].words || []).map(function (w) {
+              var cl = String(w.text || "").replace(/[.,!?;:"'…—–]/g, "").toLowerCase();
+              return emphSet[cl] ? ("*" + w.text + "*") : w.text;
+            }).join(" ");
+          }
+        }
+      }
+      return { cues: fwCues, dil: parsed.language || lang || "en" };
+    } finally {
+      try { if (fs.existsSync(pyScriptPath)) fs.unlinkSync(pyScriptPath); } catch (e1) {}
+      try { if (fs.existsSync(outJsonPath)) fs.unlinkSync(outJsonPath); } catch (e2) {}
+    }
+  }
+
   async function runEditorialAe() {
     var btn = el("ed-ae-run");
-    if (!window.KCaptions || !KCaptions.hasSegments()) {
-      toast("Önce Whisper ile transkript çıkarın veya SRT içe aktarın.", "warn");
+    var useFw = !!(el("ed-ae-fw") && el("ed-ae-fw").checked);
+    var hasSegs = !!(window.KCaptions && KCaptions.hasSegments && KCaptions.hasSegments());
+    if (!useFw && !hasSegs) {
+      toast("Önce Whisper ile transkript çıkarın, SRT içe aktarın veya Faster-Whisper seçeneğini işaretleyin.", "warn");
       return;
     }
     if (btn) btn.disabled = true;
@@ -677,7 +789,22 @@
       var ctx = await K.call("KS_editorialAeContext", undefined, 15000);
       if (!ctx || !ctx.ok) throw new Error((ctx && ctx.error) || "Sekans bilgisi alınamadı.");
 
-      var v = KCaptions.aeVerisi(true);
+      var v = hasSegs ? KCaptions.aeVerisi(true) : { cues: [], dil: (KCaptions && KCaptions.language ? KCaptions.language() : "auto") };
+      if (useFw) {
+        setStatus("Sekans sesi dışa aktarılıyor (WAV)...");
+        var eprs = (window.KCaptions && KCaptions.bundledEpr) ? KCaptions.bundledEpr() : [];
+        var ex = await K.call("KS_exportAudio", { scope: "entire", epr: eprs, unmuteWanted: true }, 3600000);
+        if (!ex || !ex.ok || !ex.wav) throw new Error((ex && ex.error) || "Sekans sesi dışa aktarılamadı.");
+        try {
+          var fwRes = await runFasterWhisperAlign(fs, path, cp, ex.wav, v.dil || "auto", ex.offset || 0, v.cues);
+          if (fwRes && fwRes.cues && fwRes.cues.length) {
+            v.cues = fwRes.cues;
+            v.dil = fwRes.dil || v.dil;
+          }
+        } finally {
+          try { if (ex.wav && fs.existsSync(ex.wav)) fs.unlinkSync(ex.wav); } catch (eWav) {}
+        }
+      }
       var blocks = buildBlocksFromCues(v.cues || [], v.dil || "en");
       if (!blocks.length) throw new Error("Altyazı bloğu oluşturulamadı.");
 
