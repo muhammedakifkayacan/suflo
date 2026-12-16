@@ -18,60 +18,116 @@
     Arial: { norm: "ArialMT", emp: "Arial-BoldMT" }
   };
 
+  function populateFontSelect(famMap) {
+    var sel = el("ed-ae-font");
+    if (!sel) return;
+    var pinned = ["Inter", "Montserrat", "Poppins", "Noto Sans Arabic", "Arial"];
+    var fams = Object.keys(famMap).sort(function (a, b) {
+      var ia = pinned.indexOf(a), ib = pinned.indexOf(b);
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      return a.localeCompare(b);
+    });
+    if (!fams.length) return;
+    var prevVal = sel.value;
+    sel.innerHTML = "";
+    for (var fi = 0; fi < fams.length; fi++) {
+      var fName = fams[fi];
+      var entry = famMap[fName];
+      var normPs = entry.norm || entry.all[0].ps;
+      var empPs = entry.emp || entry.all[entry.all.length - 1].ps || normPs;
+      var key = "SYS_" + fName;
+      FONT_PAIRS[key] = { norm: normPs, emp: empPs };
+      var opt = document.createElement("option");
+      opt.value = key;
+      opt.textContent = fName + " (" + normPs + ")";
+      sel.appendChild(opt);
+    }
+    if (prevVal && FONT_PAIRS[prevVal]) sel.value = prevVal;
+    else if (FONT_PAIRS["SYS_Inter"]) sel.value = "SYS_Inter";
+  }
+
   function loadSystemFonts() {
     var sel = el("ed-ae-font");
     if (!sel) return;
     try {
       var cp = require("child_process");
-      cp.execFile("system_profiler", ["SPFontsDataType", "-json"], { maxBuffer: 16 * 1024 * 1024, timeout: 45000 }, function (err, stdout) {
-        if (err || !stdout) return;
-        try {
-          var data = JSON.parse(stdout);
-          var items = data.SPFontsDataType || [];
-          var famMap = {};
-          for (var i = 0; i < items.length; i++) {
-            var faces = items[i].typefaces || [];
-            for (var j = 0; j < faces.length; j++) {
-              var tf = faces[j];
-              if (tf.enabled === "no") continue;
-              var fam = String(tf.family || "").trim();
-              var ps = String(tf._name || "").trim();
-              var style = String(tf.style || "").toLowerCase();
-              if (!fam || !ps) continue;
-              if (!famMap[fam]) famMap[fam] = { all: [], norm: "", emp: "" };
-              famMap[fam].all.push({ ps: ps, style: style });
-              if (!famMap[fam].norm && (style.indexOf("semibold") !== -1 || style === "regular" || style === "medium")) {
-                famMap[fam].norm = ps;
-              }
-              if (!famMap[fam].emp && (style.indexOf("extrabold") !== -1 || style.indexOf("black") !== -1 || style === "bold" || style.indexOf("heavy") !== -1)) {
-                famMap[fam].emp = ps;
+      var jxa = [
+        'ObjC.import("AppKit");',
+        'var fm = $.NSFontManager.sharedFontManager;',
+        'var fams = fm.availableFontFamilies;',
+        'var out = [];',
+        'for (var i = 0; i < fams.count; i++) {',
+        '  var f = ObjC.unwrap(fams.objectAtIndex(i));',
+        '  if (!f || f.charAt(0) === "." || f === "ø") continue;',
+        '  var mems = fm.availableMembersOfFontFamily(f);',
+        '  var arr = [];',
+        '  if (mems) {',
+        '    for (var j = 0; j < mems.count; j++) {',
+        '      var m = mems.objectAtIndex(j);',
+        '      var ps = ObjC.unwrap(m.objectAtIndex(0));',
+        '      if (!ps || /^font0{4,}/i.test(ps)) continue;',
+        '      arr.push({ ps: ps, style: String(ObjC.unwrap(m.objectAtIndex(1)) || "").toLowerCase(), weight: Number(ObjC.unwrap(m.objectAtIndex(2)) || 5) });',
+        '    }',
+        '  }',
+        '  if (arr.length) out.push({ fam: f, faces: arr });',
+        '}',
+        'JSON.stringify(out);'
+      ].join("\n");
+      cp.execFile("osascript", ["-l", "JavaScript", "-e", jxa], { maxBuffer: 16 * 1024 * 1024, timeout: 15000 }, function (err, stdout) {
+        if (!err && stdout) {
+          try {
+            var list = JSON.parse(stdout.trim());
+            var famMap = {};
+            for (var i = 0; i < list.length; i++) {
+              var item = list[i];
+              var f = String(item.fam || "").trim();
+              if (!f || !item.faces || !item.faces.length) continue;
+              famMap[f] = { all: item.faces, norm: "", emp: "" };
+              for (var j = 0; j < item.faces.length; j++) {
+                var fc = item.faces[j];
+                var st = fc.style || "";
+                if (!famMap[f].norm && (st.indexOf("semibold") !== -1 || st === "regular" || st === "medium" || fc.weight === 5 || fc.weight === 6)) {
+                  famMap[f].norm = fc.ps;
+                }
+                if (!famMap[f].emp && (st.indexOf("extrabold") !== -1 || st.indexOf("black") !== -1 || st === "bold" || st.indexOf("heavy") !== -1 || fc.weight >= 9)) {
+                  famMap[f].emp = fc.ps;
+                }
               }
             }
-          }
-          var pinned = ["Inter", "Montserrat", "Poppins", "Noto Sans Arabic", "Arial"];
-          var fams = Object.keys(famMap).sort(function (a, b) {
-            var ia = pinned.indexOf(a), ib = pinned.indexOf(b);
-            if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-            return a.localeCompare(b);
-          });
-          if (!fams.length) return;
-          var prevVal = sel.value;
-          sel.innerHTML = "";
-          for (var fi = 0; fi < fams.length; fi++) {
-            var fName = fams[fi];
-            var entry = famMap[fName];
-            var normPs = entry.norm || entry.all[0].ps;
-            var empPs = entry.emp || entry.all[entry.all.length - 1].ps || normPs;
-            var key = "SYS_" + fName;
-            FONT_PAIRS[key] = { norm: normPs, emp: empPs };
-            var opt = document.createElement("option");
-            opt.value = key;
-            opt.textContent = fName + " (" + normPs + ")";
-            sel.appendChild(opt);
-          }
-          if (prevVal && FONT_PAIRS[prevVal]) sel.value = prevVal;
-          else if (FONT_PAIRS["SYS_Inter"]) sel.value = "SYS_Inter";
-        } catch (eParse) {}
+            if (Object.keys(famMap).length) {
+              populateFontSelect(famMap);
+              return;
+            }
+          } catch (eJxa) {}
+        }
+        cp.execFile("system_profiler", ["SPFontsDataType", "-json"], { maxBuffer: 16 * 1024 * 1024, timeout: 45000 }, function (err2, stdout2) {
+          if (err2 || !stdout2) return;
+          try {
+            var data = JSON.parse(stdout2);
+            var items = data.SPFontsDataType || [];
+            var famMap2 = {};
+            for (var i = 0; i < items.length; i++) {
+              var faces = items[i].typefaces || [];
+              for (var j = 0; j < faces.length; j++) {
+                var tf = faces[j];
+                if (tf.enabled === "no") continue;
+                var fam = String(tf.family || "").trim();
+                var ps = String(tf._name || "").trim();
+                var style = String(tf.style || "").toLowerCase();
+                if (!fam || !ps) continue;
+                if (!famMap2[fam]) famMap2[fam] = { all: [], norm: "", emp: "" };
+                famMap2[fam].all.push({ ps: ps, style: style });
+                if (!famMap2[fam].norm && (style.indexOf("semibold") !== -1 || style === "regular" || style === "medium")) {
+                  famMap2[fam].norm = ps;
+                }
+                if (!famMap2[fam].emp && (style.indexOf("extrabold") !== -1 || style.indexOf("black") !== -1 || style === "bold" || style.indexOf("heavy") !== -1)) {
+                  famMap2[fam].emp = ps;
+                }
+              }
+            }
+            populateFontSelect(famMap2);
+          } catch (eParse) {}
+        });
       });
     } catch (eSys) {}
   }
@@ -112,6 +168,13 @@
     return str.replace(/i/g, "İ").replace(/ı/g, "I").toLocaleUpperCase("tr-TR");
   }
 
+  function normSec(sec) {
+    var n = Number(sec);
+    if (!isFinite(n)) return 0;
+    if (n < -100000) n += 400000;
+    return n < 0 ? 0 : n;
+  }
+
   function buildBlocksFromCues(cues, lang) {
     var allSample = "";
     for (var ci = 0; ci < cues.length; ci++) allSample += " " + String(cues[ci].text || "");
@@ -145,13 +208,13 @@
       for (var wi = 0; wi < words.length; wi += 5) {
         var slice = words.slice(wi, wi + 5);
         if (!slice.length) continue;
-        var bStart = Number(slice[0].start) || 0;
-        var bEnd = Number(slice[slice.length - 1].end) || (bStart + 0.4);
+        var bStart = normSec(slice[0].start);
+        var bEnd = Math.max(bStart + 0.1, normSec(slice[slice.length - 1].end || (bStart + 0.4)));
         if (wi + 5 < words.length) {
-          var nextStart = Number(words[wi + 5].start);
-          if (isFinite(nextStart) && nextStart > bStart) bEnd = Math.min(bEnd + 0.05, nextStart - 0.02);
+          var nextStart = normSec(words[wi + 5].start);
+          if (nextStart > bStart) bEnd = Math.min(bEnd + 0.05, nextStart - 0.02);
         } else {
-          bEnd = Math.max(bEnd, cue.end || bEnd);
+          bEnd = Math.max(bEnd, normSec(cue.end) || bEnd);
         }
 
         // Acik *vurgu* yoksa otomatik en guclu 1-2 kelimeyi sec
@@ -180,7 +243,7 @@
           var isEmp = hasExplicit ? !!emphMap[cleanLow] : !!autoEmp[bi];
           blockWords.push({
             text: isEmp && !isArabicText(wRaw) ? toUpperForLang(wRaw, isTr) : wRaw,
-            start: Number((Number(slice[bi].start) || bStart).toFixed(3)),
+            start: Number(Math.max(bStart, normSec(slice[bi].start)).toFixed(3)),
             is_vurgu: isEmp,
             rays: isEmp && bi === slice.length - 1
           });
@@ -212,15 +275,9 @@
       "",
       "  var targetAep = " + JSON.stringify(opts.aepPath) + ";",
       "  var aepFile = new File(targetAep);",
-      "  var curFile = (app.project && app.project.file) ? app.project.file.fsName : '';",
-      "  if (aepFile.exists) {",
-      "    if (curFile !== targetAep) {",
-      "      if (app.project && app.project.numItems > 0) app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);",
-      "      app.open(aepFile);",
-      "    }",
-      "  } else {",
-      "    if (app.project && app.project.numItems > 0) app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);",
-      "    app.newProject();",
+      "  var hasOpenProject = (app.project && (app.project.file !== null || app.project.numItems > 0));",
+      "  if (!hasOpenProject) {",
+      "    if (aepFile.exists) { app.open(aepFile); } else { app.newProject(); }",
       "  }",
       "",
       "  var compName = " + JSON.stringify(opts.compName) + ";",
@@ -413,11 +470,13 @@
       "        for (var m = 0; m < ln.length; m++) {",
       "          var wo = ln[m], px = xRight - wo.w;",
       "          var wordOffset = -(m - (ln.length - 1) / 2.0);",
+      "          var tIn = Math.max(0, Math.min(COMP_DUR - 0.05, Number(wo.data.start) || 0));",
+      "          var tOut = Math.max(tIn + 0.05, Math.min(COMP_DUR, Number(blk.end) || (tIn + 0.4)));",
       "          wo.layer.property('Transform').property('Position').setValue([px, baseY]);",
-      "          wo.layer.inPoint = wo.data.start; wo.layer.outPoint = blk.end;",
-      "          addBaseEffects(wo.layer, wo.data.start, [px, baseY]);",
+      "          wo.layer.inPoint = tIn; wo.layer.outPoint = tOut;",
+      "          addBaseEffects(wo.layer, tIn, [px, baseY]);",
       "          bindMasterCtrl(wo.layer, wordOffset, lineOffset);",
-      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, wo.data.start, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
+      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, tIn, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
       "          xRight = px - (m < gaps.length ? gaps[m] : 0); createdCount++;",
       "        }",
       "      } else {",
@@ -425,33 +484,50 @@
       "        for (var m = 0; m < ln.length; m++) {",
       "          var wo = ln[m];",
       "          var wordOffset = (m - (ln.length - 1) / 2.0);",
+      "          var tIn = Math.max(0, Math.min(COMP_DUR - 0.05, Number(wo.data.start) || 0));",
+      "          var tOut = Math.max(tIn + 0.05, Math.min(COMP_DUR, Number(blk.end) || (tIn + 0.4)));",
       "          wo.layer.property('Transform').property('Position').setValue([xLeft, baseY]);",
-      "          wo.layer.inPoint = wo.data.start; wo.layer.outPoint = blk.end;",
-      "          addBaseEffects(wo.layer, wo.data.start, [xLeft, baseY]);",
+      "          wo.layer.inPoint = tIn; wo.layer.outPoint = tOut;",
+      "          addBaseEffects(wo.layer, tIn, [xLeft, baseY]);",
       "          bindMasterCtrl(wo.layer, wordOffset, lineOffset);",
-      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, wo.data.start, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
+      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, tIn, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
       "          xLeft += wo.w + (m < gaps.length ? gaps[m] : 0); createdCount++;",
       "        }",
       "      }",
       "    }",
       "  }",
       "  ctrlLayer.moveToBeginning();",
-      "  app.project.save(aepFile);",
+      "  var savedAepPath = targetAep;",
+      "  if (app.project.file !== null) {",
+      "    app.project.save();",
+      "    savedAepPath = app.project.file.fsName;",
+      "  } else {",
+      "    app.project.save(aepFile);",
+      "    savedAepPath = aepFile.fsName;",
+      "  }",
       "  app.endSuppressDialogs(false);",
       "  var outF = new File(" + JSON.stringify(opts.outPath) + ");",
       "  outF.open('w');",
-      "  outF.write('{\"ok\":true,\"created\":' + createdCount + ',\"clamped\":' + clampedCount + '}');",
+      "  outF.write('{\"ok\":true,\"created\":' + createdCount + ',\"clamped\":' + clampedCount + ',\"aepPath\":' + JSON.stringify(savedAepPath) + '}');",
       "  outF.close();",
       "})();",
       ""
     ].join("\n");
   }
 
-  function findAeAppName(fs) {
-    var vers = ["2027", "2026", "2025", "2024"];
-    for (var i = 0; i < vers.length; i++) {
-      var p = "/Applications/Adobe After Effects " + vers[i] + "/Adobe After Effects " + vers[i] + ".app";
-      if (fs.existsSync(p)) return "Adobe After Effects " + vers[i];
+  function findAeAppName(fs, cp) {
+    var vers = ["2027", "2026", "2025", "2024", "2023"];
+    try {
+      if (cp && cp.execFileSync) {
+        var psOut = cp.execFileSync("ps", ["-axo", "comm"], { encoding: "utf8", timeout: 3000 });
+        for (var i = 0; i < vers.length; i++) {
+          if (psOut.indexOf("Adobe After Effects " + vers[i]) !== -1) return "Adobe After Effects " + vers[i];
+        }
+      }
+    } catch (ePs) {}
+    for (var j = 0; j < vers.length; j++) {
+      var p = "/Applications/Adobe After Effects " + vers[j] + "/Adobe After Effects " + vers[j] + ".app";
+      if (fs.existsSync(p)) return "Adobe After Effects " + vers[j];
     }
     return "Adobe After Effects 2027";
   }
@@ -496,6 +572,8 @@
       fs.writeFileSync(cuesPath, JSON.stringify(blocks, null, 2), "utf8");
       if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
 
+      var lastEnd = blocks.length ? Number(blocks[blocks.length - 1].end || 0) : 0;
+      var compDur = Math.min(10800, Math.max(5, Number(ctx.durationSeconds || 30) + 1.0, lastEnd + 1.0));
       var jsxCode = buildAeJsxScript({
         cuesPath: cuesPath,
         aepPath: aepPath,
@@ -504,7 +582,7 @@
         width: ctx.width || 2160,
         height: ctx.height || 3840,
         fps: ctx.fps || 30,
-        duration: Math.max(5, Number(ctx.durationSeconds || 30) + 1.0),
+        duration: compDur,
         empRgb: hexToRgb01(colorHex),
         fontNorm: fp.norm,
         fontEmp: fp.emp,
@@ -516,7 +594,7 @@
       });
       fs.writeFileSync(jsxPath, jsxCode, "utf8");
 
-      var aeApp = findAeAppName(fs);
+      var aeApp = findAeAppName(fs, cp);
       setStatus(aeApp + " içinde kompozisyon oluşturuluyor...");
 
       await new Promise(function (resolve, reject) {
@@ -529,8 +607,9 @@
       if (!fs.existsSync(outPath)) throw new Error("After Effects çıktı dosyası üretmedi (AE açık mı?).");
       var aeRes = JSON.parse(fs.readFileSync(outPath, "utf8"));
 
+      var impAepPath = (aeRes && aeRes.aepPath) ? aeRes.aepPath : aepPath;
       setStatus("Premiere sekansına Dynamic Link ile ekleniyor...");
-      var imp = await K.call("KS_importAeAndPlace", { aepPath: aepPath, compName: compName }, 30000);
+      var imp = await K.call("KS_importAeAndPlace", { aepPath: impAepPath, compName: compName }, 30000);
       if (!imp || !imp.ok) throw new Error((imp && imp.error) || "Premiere içe aktarma başarısız.");
 
       var safeMsg = safeZone ? (" · Safe Zone OK" + (aeRes.clamped ? " (" + aeRes.clamped + " blok yukarı çekildi)" : "")) : "";
@@ -546,14 +625,42 @@
     }
   }
 
+  function normalizeHexInput(val) {
+    var h = String(val || "").trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{3}$/.test(h)) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
+    return "#" + h.toUpperCase();
+  }
+
   function init() {
     loadSystemFonts();
     var btn = el("ed-ae-run");
     if (btn) btn.addEventListener("click", runEditorialAe);
+    var colInp = el("ed-ae-color");
+    var hexInp = el("ed-ae-color-hex");
+    if (colInp && hexInp) {
+      hexInp.value = String(colInp.value || "#FF821A").toUpperCase();
+      colInp.addEventListener("input", function () {
+        hexInp.value = String(colInp.value || "#FF821A").toUpperCase();
+      });
+      var applyHex = function () {
+        var norm = normalizeHexInput(hexInp.value);
+        if (norm) {
+          colInp.value = norm;
+          hexInp.value = norm;
+        }
+      };
+      hexInp.addEventListener("input", applyHex);
+      hexInp.addEventListener("change", applyHex);
+      hexInp.addEventListener("paste", function () { setTimeout(applyHex, 0); });
+    }
     Array.prototype.forEach.call(document.querySelectorAll(".ed-ae-swatch"), function (sw) {
       sw.addEventListener("click", function () {
         var c = sw.getAttribute("data-color");
-        if (c && el("ed-ae-color")) el("ed-ae-color").value = c;
+        if (c && colInp) {
+          colInp.value = c;
+          if (hexInp) hexInp.value = c.toUpperCase();
+        }
       });
     });
   }

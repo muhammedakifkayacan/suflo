@@ -1190,6 +1190,7 @@
                 <span>Vurgu Rengi</span>
                 <div class="ed-ae-color-row">
                   <input type="color" id="ed-ae-color" value="#FF821A" title="Vurgu rengi seç">
+                  <input type="text" id="ed-ae-color-hex" value="#FF821A" maxlength="7" spellcheck="false" placeholder="#FF821A" title="HEX renk kodu girin veya yapıştırın">
                   <button type="button" class="ed-ae-swatch" data-color="#FF821A" style="background:#FF821A" title="Turuncu"></button>
                   <button type="button" class="ed-ae-swatch" data-color="#EF402A" style="background:#EF402A" title="Kırmızı"></button>
                   <button type="button" class="ed-ae-swatch" data-color="#FFD60A" style="background:#FFD60A" title="Altın"></button>
@@ -1246,7 +1247,8 @@
             .ed-ae-field{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--dim)}
             .ed-ae-field input[type="number"],.ed-ae-field select{background:var(--bg2,#16181f);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:11px}
             .ed-ae-color-row,.ed-ae-size-row{display:flex;align-items:center;gap:5px}
-            .ed-ae-color-row input[type="color"]{width:28px;height:24px;border:none;background:none;padding:0;cursor:pointer}
+            .ed-ae-color-row input[type="color"]{width:28px;height:24px;border:none;background:none;padding:0;cursor:pointer;flex-shrink:0}
+            #ed-ae-color-hex{width:64px;background:var(--bg2,#16181f);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 5px;font-size:11px;font-family:monospace;text-transform:uppercase}
             .ed-ae-swatch{width:18px;height:18px;border-radius:50%;border:1px solid rgba(255,255,255,.3);cursor:pointer;padding:0}
             .ed-ae-size-row input{width:56px}
             .ed-ae-safe{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim);cursor:pointer}
