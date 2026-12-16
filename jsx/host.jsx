@@ -7298,3 +7298,101 @@ function KS_removeSufloKeys(encoded) {
     return KS_ok(out);
   } catch (e) { return KS_err(e); }
 }
+
+/* ---------- Editorial AE (Dynamic Link) ---------- */
+function KS_editorialAeContext() {
+  try {
+    var seq = KS_seq();
+    if (!seq) return KS_err("Aktif bir sekans acik degil.");
+    var pPath = app.project && app.project.path ? String(app.project.path) : "";
+    var pDir = "";
+    if (pPath) {
+      var pf = new File(pPath);
+      if (pf.parent) pDir = String(pf.parent.fsName || "");
+    }
+    var w = 2160, h = 3840, fps = 30, dur = 30;
+    try {
+      var st = seq.getSettings();
+      if (st && st.videoFrameWidth) w = Number(st.videoFrameWidth);
+      if (st && st.videoFrameHeight) h = Number(st.videoFrameHeight);
+    } catch (eSet) {}
+    try {
+      if (seq.timebase) {
+        var tb = Number(seq.timebase);
+        if (tb > 0) fps = Math.round(254016000000 / tb * 100) / 100;
+      }
+    } catch (eFps) {}
+    try {
+      if (seq.end !== undefined) dur = Number(seq.end) / 254016000000;
+    } catch (eDur) {}
+    return KS_ok({
+      projectPath: pPath,
+      projectDir: pDir,
+      seqName: String(seq.name || "Sequence"),
+      width: w,
+      height: h,
+      fps: fps,
+      durationSeconds: dur
+    });
+  } catch (e) { return KS_err(e); }
+}
+
+function KS_findAeItem(rootItem, nameHint, aepPath) {
+  if (!rootItem || !rootItem.children) return null;
+  var normTarget = String(aepPath || "").replace(/\\/g, "/").toLowerCase();
+  for (var i = 0; i < rootItem.children.numItems; i++) {
+    var ch = rootItem.children[i];
+    if (ch.type === ProjectItemType.BIN) {
+      var found = KS_findAeItem(ch, nameHint, aepPath);
+      if (found) return found;
+    } else {
+      var nm = String(ch.name || "");
+      var mp = "";
+      try { mp = String(ch.getMediaPath() || "").replace(/\\/g, "/").toLowerCase(); } catch (eM) {}
+      if (nm.indexOf(nameHint) !== -1 && (!normTarget || mp === normTarget)) return ch;
+    }
+  }
+  return null;
+}
+
+function KS_importAeAndPlace(encoded) {
+  try {
+    var p = KS_arg(encoded);
+    var seq = KS_seq();
+    if (!seq) return KS_err("Aktif bir sekans acik degil.");
+    if (!p.aepPath || !p.compName) return KS_err("Eksik AE proje veya kompozisyon adi.");
+
+    var okImp = app.project.importAEComps(String(p.aepPath), [String(p.compName)]);
+    if (!okImp) return KS_err("Premiere AE kompozisyonunu ice aktaramadi.");
+
+    var item = KS_findAeItem(app.project.rootItem, String(p.compName), String(p.aepPath));
+    if (!item) item = KS_findAeItem(app.project.rootItem, String(p.compName), "");
+    if (!item) return KS_err("Ice aktarilan AE ogesi proje panelinde bulunamadi.");
+
+    var targetTrackIdx = -1;
+    for (var t = seq.videoTracks.numTracks - 1; t >= 0; t--) {
+      var tr = seq.videoTracks[t];
+      if (tr.clips.numItems === 0 && !tr.isLocked()) {
+        targetTrackIdx = t;
+        break;
+      }
+    }
+    if (targetTrackIdx === -1) {
+      try {
+        app.enableQE();
+        var qeSeq = qe.project.getActiveSequence();
+        if (qeSeq && qeSeq.addTracks) {
+          qeSeq.addTracks(1, seq.videoTracks.numTracks, 0);
+          targetTrackIdx = seq.videoTracks.numTracks - 1;
+        }
+      } catch (eQe) {}
+    }
+    if (targetTrackIdx === -1) targetTrackIdx = seq.videoTracks.numTracks - 1;
+
+    seq.videoTracks[targetTrackIdx].overwriteClip(item, 0);
+    return KS_ok({
+      trackIndex: targetTrackIdx + 1,
+      itemName: String(item.name || p.compName)
+    });
+  } catch (e) { return KS_err(e); }
+}

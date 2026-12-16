@@ -441,8 +441,8 @@
   function configured() { return Number(LS.STORE_ID) > 0 && Number(LS.PRODUCT_ID) > 0; }
 
   function isPro() {
-    if (!configured()) return true;   // henuz yapilandirilmadi -> her sey acik
-    return _state.pro === true;
+    // Fork: Pro lisans kilidi kaldirildi — tum yerel ve masaustu ozellikler acik.
+    return true;
   }
 
   // ================================================================

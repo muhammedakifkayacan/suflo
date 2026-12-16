@@ -1,0 +1,452 @@
+/*
+ * Suflo — After Effects Editorial (Dynamic Link) Modulu
+ *
+ * Premiere Pro icinden tek tikla:
+ *   1. KCaptions.aeVerisi(true) kelime zaman damgalarini & *vurgu* isaretlerini okur
+ *   2. Kullanicinin sectigi Vurgu Rengi, Font, Boyut ve Reels Safe Zone ayarlarini uygular
+ *   3. After Effects'te duzenlenebilir kelime katmanli + Glow/Light Sweep/Rays efektli .aep uretir
+ *   4. Premiere Pro'ya Dynamic Link ile importAEComps uzerinden ust kanala yerlestirir
+ */
+(function () {
+  "use strict";
+
+  var FONT_PAIRS = {
+    Inter: { norm: "Inter-SemiBold", emp: "Inter-ExtraBold" },
+    Montserrat: { norm: "Montserrat-SemiBold", emp: "Montserrat-ExtraBold" },
+    Poppins: { norm: "Poppins-SemiBold", emp: "Poppins-ExtraBold" },
+    NotoSansArabic: { norm: "NotoSansArabic-SemiBold", emp: "NotoSansArabic-ExtraBold" },
+    Arial: { norm: "ArialMT", emp: "Arial-BoldMT" }
+  };
+
+  var STOPWORDS = {
+    the:1, a:1, an:1, and:1, or:1, but:1, in:1, on:1, at:1, to:1, of:1, for:1,
+    is:1, are:1, was:1, were:1, be:1, been:1, that:1, this:1, it:1, you:1, we:1,
+    they:1, he:1, she:1, my:1, your:1, his:1, her:1, with:1, from:1, by:1, as:1,
+    ve:1, veya:1, ama:1, bir:1, bu:1, su:1, o:1, da:1, de:1, ki:1, ile:1, icin:1,
+    mi:1, mu:1, ne:1, ben:1, sen:1, biz:1, siz:1
+  };
+
+  function el(id) { return document.getElementById(id); }
+  function toast(m, tur, sure) { if (window.KApp && KApp.toast) KApp.toast(m, tur, sure); }
+  function setStatus(m) { var s = el("ed-ae-status"); if (s) s.textContent = m || ""; }
+
+  function hexToRgb01(hex) {
+    var h = String(hex || "#FF821A").replace(/^#/, "");
+    if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+    var r = parseInt(h.slice(0, 2), 16) / 255;
+    var g = parseInt(h.slice(2, 4), 16) / 255;
+    var b = parseInt(h.slice(4, 6), 16) / 255;
+    if (!isFinite(r) || !isFinite(g) || !isFinite(b)) return [1.0, 0.5098, 0.102];
+    return [Number(r.toFixed(4)), Number(g.toFixed(4)), Number(b.toFixed(4))];
+  }
+
+  function fixWordText(t) {
+    return String(t || "").replace(/\bQuran\b/g, "Qur'an").replace(/\bquran\b/g, "Qur'an");
+  }
+
+  function isArabicText(t) {
+    return /[\u0600-\u06FF]/.test(String(t || ""));
+  }
+
+  function buildBlocksFromCues(cues, lang) {
+    var blocks = [];
+    var idx = 1;
+    for (var i = 0; i < cues.length; i++) {
+      var cue = cues[i];
+      var rawText = String(cue.text || "");
+      // *vurgu* isaretlerini kelime bazli haritala
+      var emphMap = {};
+      var matches = rawText.match(/\*([^*]+)\*/g) || [];
+      for (var mi = 0; mi < matches.length; mi++) {
+        var inner = matches[mi].replace(/\*/g, "").trim().toLowerCase().split(/\s+/);
+        for (var ii = 0; ii < inner.length; ii++) {
+          if (inner[ii]) emphMap[inner[ii].replace(/[.,!?;:"']/g, "")] = true;
+        }
+      }
+      var hasExplicit = Object.keys(emphMap).length > 0;
+      var words = (cue.words && cue.words.length) ? cue.words : null;
+      if (!words) {
+        var parts = rawText.replace(/\*/g, "").trim().split(/\s+/);
+        var dur = Math.max(0.3, (cue.end || 0) - (cue.start || 0));
+        var step = dur / Math.max(1, parts.length);
+        words = parts.map(function (pw, pi) {
+          return { text: pw, start: cue.start + pi * step, end: cue.start + (pi + 1) * step };
+        });
+      }
+
+      // 5 kelimeden uzun cue'lari anlamli 4-5 kelimelik bloklara bol
+      for (var wi = 0; wi < words.length; wi += 5) {
+        var slice = words.slice(wi, wi + 5);
+        if (!slice.length) continue;
+        var bStart = Number(slice[0].start) || 0;
+        var bEnd = Number(slice[slice.length - 1].end) || (bStart + 0.4);
+        if (wi + 5 < words.length) {
+          var nextStart = Number(words[wi + 5].start);
+          if (isFinite(nextStart) && nextStart > bStart) bEnd = Math.min(bEnd + 0.05, nextStart - 0.02);
+        } else {
+          bEnd = Math.max(bEnd, cue.end || bEnd);
+        }
+
+        // Acik *vurgu* yoksa otomatik en guclu 1-2 kelimeyi sec
+        var autoEmp = {};
+        if (!hasExplicit) {
+          var scored = [];
+          for (var si = 0; si < slice.length; si++) {
+            var clean = String(slice[si].text || slice[si].word || "").replace(/[.,!?;:"']/g, "");
+            var low = clean.toLowerCase();
+            if (!clean || STOPWORDS[low]) continue;
+            var sc = clean.length + (/[0-9]/.test(clean) ? 6 : 0) + (clean === clean.toUpperCase() && clean.length > 1 ? 5 : 0);
+            scored.push({ idx: si, sc: sc });
+          }
+          scored.sort(function (a, b) { return b.sc - a.sc; });
+          if (scored.length > 0) autoEmp[scored[0].idx] = true;
+          if (scored.length > 1 && slice.length >= 4) autoEmp[scored[1].idx] = true;
+        }
+
+        var blockWords = [];
+        var blockSample = "";
+        for (var bi = 0; bi < slice.length; bi++) {
+          var wRaw = fixWordText(String(slice[bi].text || slice[bi].word || "").replace(/\*/g, "").trim());
+          if (!wRaw) continue;
+          blockSample += " " + wRaw;
+          var cleanLow = wRaw.replace(/[.,!?;:"']/g, "").toLowerCase();
+          var isEmp = hasExplicit ? !!emphMap[cleanLow] : !!autoEmp[bi];
+          blockWords.push({
+            text: isEmp && !isArabicText(wRaw) ? wRaw.toUpperCase() : wRaw,
+            start: Number((Number(slice[bi].start) || bStart).toFixed(3)),
+            is_vurgu: isEmp,
+            rays: isEmp && bi === slice.length - 1
+          });
+        }
+        if (blockWords.length) {
+          blocks.push({
+            id: "B" + (idx < 10 ? "0" : "") + idx,
+            lang: isArabicText(blockSample) ? "ar" : (lang || "en"),
+            end: Number(bEnd.toFixed(3)),
+            words: blockWords
+          });
+          idx++;
+        }
+      }
+    }
+    return blocks;
+  }
+
+  function buildAeJsxScript(opts) {
+    return [
+      "#target aftereffects",
+      "(function () {",
+      "  var jsonFile = new File(" + JSON.stringify(opts.cuesPath) + ");",
+      "  jsonFile.encoding = 'UTF-8';",
+      "  jsonFile.open('r');",
+      "  var raw = jsonFile.read();",
+      "  jsonFile.close();",
+      "  var blocks = eval('(' + raw + ')');",
+      "",
+      "  var targetAep = " + JSON.stringify(opts.aepPath) + ";",
+      "  var aepFile = new File(targetAep);",
+      "  var curFile = (app.project && app.project.file) ? app.project.file.fsName : '';",
+      "  if (aepFile.exists) {",
+      "    if (curFile !== targetAep) {",
+      "      if (app.project && app.project.numItems > 0) app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);",
+      "      app.open(aepFile);",
+      "    }",
+      "  } else {",
+      "    if (app.project && app.project.numItems > 0) app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);",
+      "    app.newProject();",
+      "  }",
+      "",
+      "  var compName = " + JSON.stringify(opts.compName) + ";",
+      "  for (var i = app.project.numItems; i >= 1; i--) {",
+      "    var it = app.project.item(i);",
+      "    if (it instanceof CompItem && it.name === compName) it.remove();",
+      "  }",
+      "",
+      "  var COMP_W = " + opts.width + ";",
+      "  var COMP_H = " + opts.height + ";",
+      "  var FPS = " + opts.fps + ";",
+      "  var COMP_DUR = " + opts.duration + ";",
+      "  var SAFE_ZONE_ON = " + (opts.safeZone ? "true" : "false") + ";",
+      "  var SAFE_MAX_W = SAFE_ZONE_ON ? Math.round(COMP_W * 0.73) : Math.round(COMP_W * 0.88);",
+      "  var SAFE_LEFT_MIN = SAFE_ZONE_ON ? Math.round(COMP_W * 0.12) : Math.round(COMP_W * 0.06);",
+      "  var SAFE_BOTTOM_MAX = SAFE_ZONE_ON ? Math.round(COMP_H * 0.775) : Math.round(COMP_H * 0.90);",
+      "  var BASE_CENTER_Y = Math.round(COMP_H * (" + opts.yPct + " / 100.0));",
+      "",
+      "  var comp = app.project.items.addComp(compName, COMP_W, COMP_H, 1.0, COMP_DUR, FPS);",
+      "  comp.bgColor = [0, 0, 0];",
+      "  var COLOR_WHITE = [1.0, 1.0, 1.0];",
+      "  var COLOR_EMP = " + JSON.stringify(opts.empRgb) + ";",
+      "  var FADE_DUR = 5.0 / FPS;",
+      "  var ANIM_MODE = " + JSON.stringify(opts.animMode || "blur-fade") + ";",
+      "  var SIZE_NORM = " + opts.sizeNorm + ";",
+      "  var SIZE_EMP = " + opts.sizeEmp + ";",
+      "  var FONT_NORM = " + JSON.stringify(opts.fontNorm) + ";",
+      "  var FONT_EMP = " + JSON.stringify(opts.fontEmp) + ";",
+      "",
+      "  function setEase(prop, k1, k2, dims) {",
+      "    var e1 = new KeyframeEase(0, 33.33), e2 = new KeyframeEase(0, 65.0);",
+      "    var d = dims || 1, a1 = [], a2 = [];",
+      "    for (var di = 0; di < d; di++) { a1.push(e1); a2.push(e2); }",
+      "    prop.setInterpolationTypeAtKey(k1, KeyframeInterpolationType.BEZIER, KeyframeInterpolationType.BEZIER);",
+      "    prop.setInterpolationTypeAtKey(k2, KeyframeInterpolationType.BEZIER, KeyframeInterpolationType.BEZIER);",
+      "    prop.setTemporalEaseAtKey(k1, a1, a2);",
+      "    prop.setTemporalEaseAtKey(k2, a2, a1);",
+      "  }",
+      "",
+      "  function addBaseEffects(layer, tStart, basePos) {",
+      "    var tr = layer.property('Transform');",
+      "    if (ANIM_MODE !== 'instant') {",
+      "      var op = tr.property('Opacity');",
+      "      var k1 = op.addKey(tStart), k2 = op.addKey(tStart + FADE_DUR);",
+      "      op.setValueAtKey(k1, 0); op.setValueAtKey(k2, 100); setEase(op, k1, k2, 1);",
+      "    }",
+      "    if (ANIM_MODE === 'blur-fade' || ANIM_MODE === 'slide-up') {",
+      "      var blur = layer.property('Effects').addProperty('ADBE Gaussian Blur 2');",
+      "      var bv = blur.property('Blurriness');",
+      "      var bDur = (ANIM_MODE === 'slide-up') ? (6.0 / FPS) : FADE_DUR;",
+      "      var bk1 = bv.addKey(tStart), bk2 = bv.addKey(tStart + bDur);",
+      "      bv.setValueAtKey(bk1, ANIM_MODE === 'slide-up' ? 8 : 14); bv.setValueAtKey(bk2, 0); setEase(bv, bk1, bk2, 1);",
+      "    }",
+      "    if (ANIM_MODE === 'slide-up' && basePos) {",
+      "      var pos = tr.property('Position');",
+      "      var pk1 = pos.addKey(tStart), pk2 = pos.addKey(tStart + 6.0 / FPS);",
+      "      pos.setValueAtKey(pk1, [basePos[0], basePos[1] + 48]);",
+      "      pos.setValueAtKey(pk2, [basePos[0], basePos[1]]);",
+      "      setEase(pos, pk1, pk2, 1);",
+      "    }",
+      "    if (ANIM_MODE === 'pop-scale') {",
+      "      var sc = tr.property('Scale');",
+      "      var sk1 = sc.addKey(tStart), sk2 = sc.addKey(tStart + 4.0 / FPS), sk3 = sc.addKey(tStart + 6.0 / FPS);",
+      "      sc.setValueAtKey(sk1, [72, 72]); sc.setValueAtKey(sk2, [108, 108]); sc.setValueAtKey(sk3, [100, 100]);",
+      "      setEase(sc, sk1, sk2, 2); setEase(sc, sk2, sk3, 2);",
+      "    }",
+      "    var ds = layer.property('Effects').addProperty('ADBE Drop Shadow');",
+      "    ds.property('Opacity').setValue(140); ds.property('Distance').setValue(8); ds.property('Softness').setValue(24);",
+      "  }",
+      "",
+      "  function addVurguEffects(layer, tStart, rect, isRays) {",
+      "    var gl = layer.property('Effects').addProperty('ADBE Glo2');",
+      "    gl.property('Glow Threshold').setValue(68); gl.property('Glow Radius').setValue(26); gl.property('Glow Intensity').setValue(0.28);",
+      "    var sw = layer.property('Effects').addProperty('CC Light Sweep');",
+      "    sw.property('Direction').setValue(-30); sw.property('Shape').setValue(2); sw.property('Width').setValue(54);",
+      "    sw.property('Sweep Intensity').setValue(22); sw.property('Edge Intensity').setValue(8);",
+      "    var cy = rect.top + rect.height * 0.5, sc = sw.property('Center');",
+      "    var sk1 = sc.addKey(tStart + 0.03), sk2 = sc.addKey(tStart + 0.48);",
+      "    sc.setValueAtKey(sk1, [rect.left - 80, cy]); sc.setValueAtKey(sk2, [rect.left + rect.width + 80, cy]);",
+      "    setEase(sc, sk1, sk2);",
+      "    if (isRays) {",
+      "      var lr = layer.property('Effects').addProperty('CC Light Rays');",
+      "      lr.property('Intensity').setValue(12); lr.property('Radius').setValue(55);",
+      "      lr.property('Center').setValue([rect.left + rect.width * 0.5, cy]);",
+      "    }",
+      "  }",
+      "",
+      "  app.beginSuppressDialogs();",
+      "  var createdCount = 0, clampedCount = 0;",
+      "  for (var bi = 0; bi < blocks.length; bi++) {",
+      "    var blk = blocks[bi], isAr = (blk.lang === 'ar'), wordObjs = [];",
+      "    for (var wi = 0; wi < blk.words.length; wi++) {",
+      "      var w = blk.words[wi];",
+      "      var tl = comp.layers.addText(w.text);",
+      "      tl.name = (w.is_vurgu ? '[VURGU] ' : '') + blk.id + '_' + w.text;",
+      "      var td = tl.property('Source Text').value;",
+      "      if (isAr) {",
+      "        td.font = w.is_vurgu ? 'NotoSansArabic-ExtraBold' : 'NotoSansArabic-SemiBold';",
+      "        td.fontSize = w.is_vurgu ? Math.round(SIZE_EMP * 1.05) : Math.round(SIZE_NORM * 1.08);",
+      "      } else {",
+      "        td.font = w.is_vurgu ? FONT_EMP : FONT_NORM;",
+      "        td.fontSize = w.is_vurgu ? SIZE_EMP : SIZE_NORM;",
+      "      }",
+      "      td.fillColor = w.is_vurgu ? COLOR_EMP : COLOR_WHITE;",
+      "      td.tracking = isAr ? 0 : -15;",
+      "      td.justification = ParagraphJustification.LEFT_JUSTIFY;",
+      "      tl.property('Source Text').setValue(td);",
+      "      var rect = tl.sourceRectAtTime(0, false);",
+      "      tl.property('Transform').property('Anchor Point').setValue([rect.left, 0]);",
+      "      wordObjs.push({ layer: tl, data: w, rect: rect, w: rect.width, h: rect.height });",
+      "    }",
+      "    var lines = [], curLine = [], curW = 0;",
+      "    for (var k = 0; k < wordObjs.length; k++) {",
+      "      var wo = wordObjs[k];",
+      "      var gap = curLine.length > 0 ? (wo.data.is_vurgu || curLine[curLine.length - 1].data.is_vurgu ? 54 : 40) : 0;",
+      "      if (curLine.length > 0 && (curW + gap + wo.w > SAFE_MAX_W || curLine.length >= 4)) {",
+      "        lines.push(curLine); curLine = [wo]; curW = wo.w;",
+      "      } else { curLine.push(wo); curW += gap + wo.w; }",
+      "    }",
+      "    if (curLine.length > 0) lines.push(curLine);",
+      "    var lineWidths = [], maxLineW = 0, lineGaps = [];",
+      "    for (var li = 0; li < lines.length; li++) {",
+      "      var ln = lines[li], lw = 0, gaps = [];",
+      "      for (var m = 0; m < ln.length; m++) {",
+      "        lw += ln[m].w;",
+      "        if (m < ln.length - 1) {",
+      "          var g = (ln[m].data.is_vurgu || ln[m + 1].data.is_vurgu) ? 54 : 40;",
+      "          gaps.push(g); lw += g;",
+      "        }",
+      "      }",
+      "      lineWidths.push(lw); lineGaps.push(gaps); if (lw > maxLineW) maxLineW = lw;",
+      "    }",
+      "    var blockLeft = Math.max(SAFE_LEFT_MIN, (COMP_W - maxLineW) * 0.5);",
+      "    var lineHeights = [], totalH = 0;",
+      "    for (var li = 0; li < lines.length; li++) {",
+      "      var hasV = false;",
+      "      for (var m = 0; m < lines[li].length; m++) if (lines[li][m].data.is_vurgu) hasV = true;",
+      "      var lh = hasV ? Math.round(SIZE_EMP * 1.32) : Math.round(SIZE_NORM * 1.50);",
+      "      lineHeights.push(lh); totalH += lh;",
+      "    }",
+      "    var yCursor = BASE_CENTER_Y - totalH * 0.5 + lineHeights[0] * 0.72;",
+      "    var bottomY = yCursor + (totalH - lineHeights[0]) + 40;",
+      "    if (SAFE_ZONE_ON && bottomY > SAFE_BOTTOM_MAX) {",
+      "      yCursor -= (bottomY - SAFE_BOTTOM_MAX);",
+      "      clampedCount++;",
+      "    }",
+      "    for (var li = 0; li < lines.length; li++) {",
+      "      var ln = lines[li], lw = lineWidths[li], gaps = lineGaps[li], baseY = yCursor;",
+      "      if (li < lines.length - 1) yCursor += lineHeights[li + 1];",
+      "      if (isAr) {",
+      "        var xRight = (COMP_W + lw) * 0.5;",
+      "        for (var m = 0; m < ln.length; m++) {",
+      "          var wo = ln[m], px = xRight - wo.w;",
+      "          wo.layer.property('Transform').property('Position').setValue([px, baseY]);",
+      "          wo.layer.inPoint = wo.data.start; wo.layer.outPoint = blk.end;",
+      "          addBaseEffects(wo.layer, wo.data.start, [px, baseY]);",
+      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, wo.data.start, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
+      "          xRight = px - (m < gaps.length ? gaps[m] : 0); createdCount++;",
+      "        }",
+      "      } else {",
+      "        var xLeft = (lines.length === 1) ? (COMP_W - lw) * 0.5 : blockLeft;",
+      "        for (var m = 0; m < ln.length; m++) {",
+      "          var wo = ln[m];",
+      "          wo.layer.property('Transform').property('Position').setValue([xLeft, baseY]);",
+      "          wo.layer.inPoint = wo.data.start; wo.layer.outPoint = blk.end;",
+      "          addBaseEffects(wo.layer, wo.data.start, [xLeft, baseY]);",
+      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, wo.data.start, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
+      "          xLeft += wo.w + (m < gaps.length ? gaps[m] : 0); createdCount++;",
+      "        }",
+      "      }",
+      "    }",
+      "  }",
+      "  app.project.save(aepFile);",
+      "  app.endSuppressDialogs(false);",
+      "  var outF = new File(" + JSON.stringify(opts.outPath) + ");",
+      "  outF.open('w');",
+      "  outF.write('{\"ok\":true,\"created\":' + createdCount + ',\"clamped\":' + clampedCount + '}');",
+      "  outF.close();",
+      "})();",
+      ""
+    ].join("\n");
+  }
+
+  function findAeAppName(fs) {
+    var vers = ["2027", "2026", "2025", "2024"];
+    for (var i = 0; i < vers.length; i++) {
+      var p = "/Applications/Adobe After Effects " + vers[i] + "/Adobe After Effects " + vers[i] + ".app";
+      if (fs.existsSync(p)) return "Adobe After Effects " + vers[i];
+    }
+    return "Adobe After Effects 2027";
+  }
+
+  async function runEditorialAe() {
+    var btn = el("ed-ae-run");
+    if (!window.KCaptions || !KCaptions.hasSegments()) {
+      toast("Önce Whisper ile transkript çıkarın veya SRT içe aktarın.", "warn");
+      return;
+    }
+    if (btn) btn.disabled = true;
+    setStatus("Sekans bilgisi okunuyor...");
+    try {
+      var fs = require("fs");
+      var path = require("path");
+      var cp = require("child_process");
+
+      var ctx = await K.call("KS_editorialAeContext", undefined, 15000);
+      if (!ctx || !ctx.ok) throw new Error((ctx && ctx.error) || "Sekans bilgisi alınamadı.");
+
+      var v = KCaptions.aeVerisi(true);
+      var blocks = buildBlocksFromCues(v.cues || [], v.dil || "en");
+      if (!blocks.length) throw new Error("Altyazı bloğu oluşturulamadı.");
+
+      var baseDir = ctx.projectDir || require("os").tmpdir();
+      var safeSeq = String(ctx.seqName || "Seq").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "Seq";
+      var compName = "Suflo_" + safeSeq + "_Editorial";
+      var aepPath = path.join(baseDir, "Suflo_Editorial_Subtitles.aep");
+      var cuesPath = path.join(baseDir, ".suflo_ed_cues_" + safeSeq + ".json");
+      var jsxPath = path.join(baseDir, ".suflo_ed_build_" + safeSeq + ".jsx");
+      var outPath = path.join(baseDir, ".suflo_ed_out_" + safeSeq + ".json");
+
+      var fontKey = (el("ed-ae-font") && el("ed-ae-font").value) || "Inter";
+      var fp = FONT_PAIRS[fontKey] || FONT_PAIRS.Inter;
+      var colorHex = (el("ed-ae-color") && el("ed-ae-color").value) || "#FF821A";
+      var sizeNorm = Number(el("ed-ae-size-norm") && el("ed-ae-size-norm").value) || 114;
+      var sizeEmp = Number(el("ed-ae-size-emp") && el("ed-ae-size-emp").value) || 172;
+      var yPct = Number(el("ed-ae-ypos") && el("ed-ae-ypos").value) || 66.7;
+      var animMode = (el("ed-ae-anim") && el("ed-ae-anim").value) || "blur-fade";
+      var safeZone = !(el("ed-ae-safezone")) || !!el("ed-ae-safezone").checked;
+
+      fs.writeFileSync(cuesPath, JSON.stringify(blocks, null, 2), "utf8");
+      if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
+
+      var jsxCode = buildAeJsxScript({
+        cuesPath: cuesPath,
+        aepPath: aepPath,
+        outPath: outPath,
+        compName: compName,
+        width: ctx.width || 2160,
+        height: ctx.height || 3840,
+        fps: ctx.fps || 30,
+        duration: Math.max(5, Number(ctx.durationSeconds || 30) + 1.0),
+        empRgb: hexToRgb01(colorHex),
+        fontNorm: fp.norm,
+        fontEmp: fp.emp,
+        sizeNorm: sizeNorm,
+        sizeEmp: sizeEmp,
+        yPct: yPct,
+        animMode: animMode,
+        safeZone: safeZone
+      });
+      fs.writeFileSync(jsxPath, jsxCode, "utf8");
+
+      var aeApp = findAeAppName(fs);
+      setStatus(aeApp + " içinde kompozisyon oluşturuluyor...");
+
+      await new Promise(function (resolve, reject) {
+        cp.execFile("osascript", ["-e", 'tell application "' + aeApp + '" to DoScriptFile POSIX file "' + jsxPath + '"'], { timeout: 120000 }, function (err, stdout, stderr) {
+          if (err) reject(new Error(stderr || err.message));
+          else resolve(stdout);
+        });
+      });
+
+      if (!fs.existsSync(outPath)) throw new Error("After Effects çıktı dosyası üretmedi (AE açık mı?).");
+      var aeRes = JSON.parse(fs.readFileSync(outPath, "utf8"));
+
+      setStatus("Premiere sekansına Dynamic Link ile ekleniyor...");
+      var imp = await K.call("KS_importAeAndPlace", { aepPath: aepPath, compName: compName }, 30000);
+      if (!imp || !imp.ok) throw new Error((imp && imp.error) || "Premiere içe aktarma başarısız.");
+
+      var safeMsg = safeZone ? (" · Safe Zone OK" + (aeRes.clamped ? " (" + aeRes.clamped + " blok yukarı çekildi)" : "")) : "";
+      var msg = compName + " (" + aeRes.created + " katman) → V" + imp.trackIndex + safeMsg;
+      setStatus(msg);
+      toast(msg, "good", 7000);
+    } catch (e) {
+      var errText = e && e.message ? e.message : String(e || "Bilinmeyen hata");
+      setStatus("Hata: " + errText);
+      toast(errText, "bad", 9000);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function init() {
+    var btn = el("ed-ae-run");
+    if (btn) btn.addEventListener("click", runEditorialAe);
+    Array.prototype.forEach.call(document.querySelectorAll(".ed-ae-swatch"), function (sw) {
+      sw.addEventListener("click", function () {
+        var c = sw.getAttribute("data-color");
+        if (c && el("ed-ae-color")) el("ed-ae-color").value = c;
+      });
+    });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
