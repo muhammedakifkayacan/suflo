@@ -1,4 +1,20 @@
-# Suflo
+# Suflo (v3.7.0 Fork)
+
+> **Fork Sürümü — Tek Tık Kurulum (`Windows` & `macOS`):**
+> Bu depo, [sametcreates/suflo](https://github.com/sametcreates/suflo) (`v3.7.0`) açık kaynak tabanı üzerine kuruludur. Tüm yerel/masaüstü **Pro özellikleri açıktır** ve **After Effects Editorial (Dynamic Link)** altyazı motoru entegredir.
+>
+> ### 🚀 Hızlı İndirme ve Kurulum
+> 1. **[Son Sürümü İndir (`Suflo-3.7.0-Fork-Kurulum.zip`)](https://github.com/muhammedakifkayacan/suflo/releases/latest)** ve zip'i klasöre çıkart.
+> 2. **🍎 macOS:** Klasördeki **`Suflo-Kur.command`** dosyasına çift tıkla *(ilk açılışta uyarı çıkarsa Sağ Tık → Aç)*.
+> 3. **🪟 Windows:** Klasördeki **`Suflo-Kur.bat`** dosyasına çift tıkla.
+> 4. Premiere Pro'yu kapatıp aç → **`Window > Extensions (Legacy) > Suflo`** (veya `Window > Extensions > Suflo`).
+>
+> **Bu Fork'ta Neler Var?**
+> - **Pro Kilidi Kaldırıldı:** Tüm yerel araçlar (`js/pro.js`) doğrudan aktif.
+> - **After Effects Editorial (Dynamic Link):** 0 krediyle Premiere sekansından kelime zaman damgalı AE kompozisyonu üretir ve `importAEComps` ile üst kanala ekler.
+> - **Özelleştirme & `SUFLO_CONTROL`:** Vurgu rengi seçici, bilgisayardaki tüm fontları tarama, 5 geliş animasyonu (`Blur Fade`, `Slide Up`, `Pop Scale`, `Fade`, `Instant`), Dikey (Reels `%22.5`) / Yatay (`16:9` `%11`) / Kare Akıllı Safe Zone, AE içinde `SUFLO_CONTROL` (Genel Konum, Kelime Boşluğu, Satır Aralığı, Genel Ölçek) ve Türkçe `İ / I` büyük harf düzeltmesi.
+
+---
 
 **Premiere için ücretsiz, açık kaynak altyazı paneli.**
 ⭐ Çekirdek sonsuza dek ücretsiz ve MIT. Animasyonlu altyazı, otomatik kesim ve MOGRT/SFX kütüphaneleri için **[Suflo Pro →](https://suflo.app/pro)**
@@ -227,8 +243,8 @@ node tools\vfx-paketle.js D:\vfx-kaynak
 
 ### 🪟 Windows
 
-1. [ZXP/UXP Installer](https://aescripts.com/learn/zxp-installer/) indir ve kur (ücretsiz).
-2. [Son sürüm `.zxp` dosyasını indir](https://github.com/sametcreates/suflo/releases/latest), çift tıkla.
+1. **[Son Sürüm Fork Kurulum Paketini İndir (`Suflo-3.7.0-Fork-Kurulum.zip`)](https://github.com/muhammedakifkayacan/suflo/releases/latest)** ve zip'i aç.
+2. Klasördeki **`Suflo-Kur.bat`** dosyasına çift tıkla (veya dilersen [ZXP/UXP Installer](https://aescripts.com/learn/zxp-installer/) kullan).
 3. Premiere'i kapat, tekrar aç → `Window > Extensions (Legacy) > Suflo` (Premiere 25.6+ ve 2026) ya da `Window > Extensions > Suflo` (daha eski sürümler).
 4. Altyazı sekmesinin üstündeki **"İlk altyazın 2 dakikada"** rehberini izle: motoru kurar, örnek klipte dener, stilini ve yapay zekâyı açarsın. Gerisini panel yapar.
 
@@ -251,8 +267,8 @@ Mac'te iki yardımcı program gerekiyor. Panel bunları senin için kurar, ama �
    ```bash
    brew install ffmpeg
    ```
-4. [ZXP/UXP Installer](https://aescripts.com/learn/zxp-installer/) indir ve kur (ücretsiz).
-5. [Son sürüm `.zxp` dosyasını indir](https://github.com/sametcreates/suflo/releases/latest), çift tıkla.
+4. **[Son Sürüm Fork Kurulum Paketini İndir (`Suflo-3.7.0-Fork-Kurulum.zip`)](https://github.com/muhammedakifkayacan/suflo/releases/latest)** ve zip'i aç.
+5. Klasördeki **`Suflo-Kur.command`** dosyasına çift tıkla.
 6. Premiere'i kapat, tekrar aç → `Window > Extensions (Legacy) > Suflo` (Premiere 25.6+ ve 2026) ya da `Window > Extensions > Suflo` (daha eski sürümler).
 7. Rehberde ya da panelde **"Yerel motoru kur (Homebrew)"** düğmesine bas. Homebrew yoksa rehber ücretsiz Groq anahtarıyla buluttan başlatır.
 
