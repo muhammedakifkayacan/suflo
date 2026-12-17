@@ -1219,11 +1219,23 @@
                 <input type="number" id="ed-ae-ypos" value="66.7" min="40" max="76" step="0.5">
               </label>
               <label class="ed-ae-field" style="grid-column:1 / -1">
+                <span>Stil Modu</span>
+                <select id="ed-ae-style-mode" class="mini-select">
+                  <option value="vurgu">Vurgulu Stil (Normal + Büyük Renkli Vurgu)</option>
+                  <option value="uniform">Tek Düze (Tüm Kelimeler Eşit Boyut · Beyaz)</option>
+                  <option value="uniform-highlight">Tek Düze + Renkli Vurgu (Eşit Boyut)</option>
+                </select>
+              </label>
+              <label class="ed-ae-field" style="grid-column:1 / -1">
                 <span>Geliş Animasyonu</span>
                 <select id="ed-ae-anim" class="mini-select">
-                  <option value="blur-fade">Bulanık Süzülme (Varsayılan · 5 kare)</option>
+                  <option value="blur-fade">Bulanık Süzülme (Blur + Fade · 5 kare)</option>
                   <option value="slide-up">Alttan Yükselme + Blur (6 kare)</option>
+                  <option value="slide-down">Üstten İnme + Blur (6 kare)</option>
                   <option value="pop-scale">Pop / Hafif Zıplama (6 kare)</option>
+                  <option value="punch-zoom">Sert Punch Zoom (135% → 100% · 5 kare)</option>
+                  <option value="tracking-in">Harf Aralığı Daralma (Tracking-In · 7 kare)</option>
+                  <option value="typewriter">Daktilo / Harf Harf (Typewriter · 6 kare)</option>
                   <option value="fade-only">Temiz Opacity Fade (5 kare)</option>
                   <option value="instant">Anında Kesme (0 kare)</option>
                 </select>

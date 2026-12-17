@@ -248,7 +248,8 @@
     return chunks;
   }
 
-  function buildBlocksFromCues(cues, lang) {
+  function buildBlocksFromCues(cues, lang, styleMode) {
+    var mode = styleMode || "vurgu";
     var allSample = "";
     for (var ci = 0; ci < cues.length; ci++) allSample += " " + String(cues[ci].text || "");
     var isTr = (String(lang || "").toLowerCase().indexOf("tr") === 0) || /[çğıİöşüÇĞÖŞÜ]/.test(allSample);
@@ -362,12 +363,13 @@
       for (var wi2 = 0; wi2 < slice.length; wi2++) {
         var sw = slice[wi2];
         blockSample += " " + sw.text;
-        var isEmp = hasExplicitAny ? !!sw.explicitEmp : !!autoEmp[wi2];
+        var isEmp = (mode === "uniform") ? false : (hasExplicitAny ? !!sw.explicitEmp : !!autoEmp[wi2]);
+        var wTxt = (mode === "vurgu" && isEmp && !sw.isAr) ? toUpperForLang(sw.text, isTr) : sw.text;
         blockWords.push({
-          text: isEmp && !sw.isAr ? toUpperForLang(sw.text, isTr) : sw.text,
+          text: wTxt,
           start: Number(Math.max(bStart, sw.start).toFixed(3)),
           is_vurgu: isEmp,
-          rays: isEmp && wi2 === slice.length - 1
+          rays: (mode === "vurgu") && isEmp && wi2 === slice.length - 1
         });
       }
       if (blockWords.length) {
@@ -431,10 +433,12 @@
       "  var COLOR_EMP = " + JSON.stringify(opts.empRgb) + ";",
       "  var FADE_DUR = 5.0 / FPS;",
       "  var ANIM_MODE = " + JSON.stringify(opts.animMode || "blur-fade") + ";",
+      "  var STYLE_MODE = " + JSON.stringify(opts.styleMode || "vurgu") + ";",
+      "  var UNIFORM_SIZE = (STYLE_MODE !== 'vurgu');",
       "  var SIZE_NORM = Math.max(24, Math.round(" + opts.sizeNorm + " * SCALE_F));",
-      "  var SIZE_EMP = Math.max(32, Math.round(" + opts.sizeEmp + " * SCALE_F));",
+      "  var SIZE_EMP = UNIFORM_SIZE ? SIZE_NORM : Math.max(32, Math.round(" + opts.sizeEmp + " * SCALE_F));",
       "  var FONT_NORM = " + JSON.stringify(opts.fontNorm) + ";",
-      "  var FONT_EMP = " + JSON.stringify(opts.fontEmp) + ";",
+      "  var FONT_EMP = UNIFORM_SIZE ? FONT_NORM : " + JSON.stringify(opts.fontEmp) + ";",
       "",
       "  function setEase(prop, k1, k2, dims) {",
       "    var e1 = new KeyframeEase(0, 33.33), e2 = new KeyframeEase(0, 65.0);",
@@ -456,22 +460,23 @@
       "",
       "  function addBaseEffects(layer, tStart, basePos) {",
       "    var tr = layer.property('Transform');",
-      "    if (ANIM_MODE !== 'instant') {",
+      "    if (ANIM_MODE !== 'instant' && ANIM_MODE !== 'typewriter') {",
       "      var op = tr.property('Opacity');",
       "      var k1 = op.addKey(tStart), k2 = op.addKey(tStart + FADE_DUR);",
       "      op.setValueAtKey(k1, 0); op.setValueAtKey(k2, 100); setEase(op, k1, k2, 1);",
       "    }",
-      "    if (ANIM_MODE === 'blur-fade' || ANIM_MODE === 'slide-up') {",
+      "    if (ANIM_MODE === 'blur-fade' || ANIM_MODE === 'slide-up' || ANIM_MODE === 'slide-down' || ANIM_MODE === 'punch-zoom') {",
       "      var blur = layer.property('Effects').addProperty('ADBE Gaussian Blur 2');",
       "      var bv = blur.property('Blurriness');",
-      "      var bDur = (ANIM_MODE === 'slide-up') ? (6.0 / FPS) : FADE_DUR;",
+      "      var bDur = (ANIM_MODE === 'slide-up' || ANIM_MODE === 'slide-down') ? (6.0 / FPS) : FADE_DUR;",
       "      var bk1 = bv.addKey(tStart), bk2 = bv.addKey(tStart + bDur);",
-      "      bv.setValueAtKey(bk1, ANIM_MODE === 'slide-up' ? 8 : 14); bv.setValueAtKey(bk2, 0); setEase(bv, bk1, bk2, 1);",
+      "      bv.setValueAtKey(bk1, (ANIM_MODE === 'slide-up' || ANIM_MODE === 'slide-down' || ANIM_MODE === 'punch-zoom') ? 8 : 14); bv.setValueAtKey(bk2, 0); setEase(bv, bk1, bk2, 1);",
       "    }",
-      "    if (ANIM_MODE === 'slide-up' && basePos) {",
+      "    if ((ANIM_MODE === 'slide-up' || ANIM_MODE === 'slide-down') && basePos) {",
       "      var pos = tr.property('Position');",
+      "      var dy = (ANIM_MODE === 'slide-up') ? 48 : -48;",
       "      var pk1 = pos.addKey(tStart), pk2 = pos.addKey(tStart + 6.0 / FPS);",
-      "      pos.setValueAtKey(pk1, [basePos[0], basePos[1] + 48]);",
+      "      pos.setValueAtKey(pk1, [basePos[0], basePos[1] + dy]);",
       "      pos.setValueAtKey(pk2, [basePos[0], basePos[1]]);",
       "      setEase(pos, pk1, pk2, 1);",
       "    }",
@@ -479,7 +484,31 @@
       "      var sc = tr.property('Scale');",
       "      var sk1 = sc.addKey(tStart), sk2 = sc.addKey(tStart + 4.0 / FPS), sk3 = sc.addKey(tStart + 6.0 / FPS);",
       "      sc.setValueAtKey(sk1, [72, 72]); sc.setValueAtKey(sk2, [108, 108]); sc.setValueAtKey(sk3, [100, 100]);",
-      "      setEase(sc, sk1, sk2, 2); setEase(sc, sk2, sk3, 2);",
+      "      setEase(sc, sk1, sk2, 3); setEase(sc, sk2, sk3, 3);",
+      "    }",
+      "    if (ANIM_MODE === 'punch-zoom') {",
+      "      var sc2 = tr.property('Scale');",
+      "      var zk1 = sc2.addKey(tStart), zk2 = sc2.addKey(tStart + 5.0 / FPS);",
+      "      sc2.setValueAtKey(zk1, [135, 135]); sc2.setValueAtKey(zk2, [100, 100]);",
+      "      setEase(sc2, zk1, zk2, 3);",
+      "    }",
+      "    if (ANIM_MODE === 'tracking-in') {",
+      "      try {",
+      "        var animT = layer.property('Text').property('Animators').addProperty('ADBE Text Animator');",
+      "        var trkProp = animT.property('Properties').addProperty('ADBE Text Tracking Amount');",
+      "        var tk1 = trkProp.addKey(tStart), tk2 = trkProp.addKey(tStart + 7.0 / FPS);",
+      "        trkProp.setValueAtKey(tk1, 60); trkProp.setValueAtKey(tk2, 0); setEase(trkProp, tk1, tk2, 1);",
+      "      } catch (eTrk) {}",
+      "    }",
+      "    if (ANIM_MODE === 'typewriter') {",
+      "      try {",
+      "        var animW = layer.property('Text').property('Animators').addProperty('ADBE Text Animator');",
+      "        animW.property('Properties').addProperty('ADBE Text Opacity').setValue(0);",
+      "        var selW = animW.property('Selectors').addProperty('ADBE Text Selector');",
+      "        var stProp = selW.property('Start');",
+      "        var wk1 = stProp.addKey(tStart), wk2 = stProp.addKey(tStart + 6.0 / FPS);",
+      "        stProp.setValueAtKey(wk1, 0); stProp.setValueAtKey(wk2, 100);",
+      "      } catch (eTw) {}",
       "    }",
       "    var ds = layer.property('Effects').addProperty('ADBE Drop Shadow');",
       "    ds.property('Opacity').setValue(140); ds.property('Distance').setValue(8); ds.property('Softness').setValue(24);",
@@ -537,11 +566,11 @@
       "      tl.name = (w.is_vurgu ? '[VURGU] ' : '') + blk.id + '_' + w.text;",
       "      var td = tl.property('Source Text').value;",
       "      if (isAr) {",
-      "        td.font = w.is_vurgu ? 'NotoSansArabic-ExtraBold' : 'NotoSansArabic-SemiBold';",
-      "        td.fontSize = w.is_vurgu ? Math.round(SIZE_EMP * 1.05) : Math.round(SIZE_NORM * 1.08);",
+      "        td.font = (!UNIFORM_SIZE && w.is_vurgu) ? 'NotoSansArabic-ExtraBold' : 'NotoSansArabic-SemiBold';",
+      "        td.fontSize = (!UNIFORM_SIZE && w.is_vurgu) ? Math.round(SIZE_EMP * 1.05) : Math.round(SIZE_NORM * 1.08);",
       "      } else {",
-      "        td.font = w.is_vurgu ? FONT_EMP : FONT_NORM;",
-      "        td.fontSize = w.is_vurgu ? SIZE_EMP : SIZE_NORM;",
+      "        td.font = (!UNIFORM_SIZE && w.is_vurgu) ? FONT_EMP : FONT_NORM;",
+      "        td.fontSize = (!UNIFORM_SIZE && w.is_vurgu) ? SIZE_EMP : SIZE_NORM;",
       "      }",
       "      td.fillColor = w.is_vurgu ? COLOR_EMP : COLOR_WHITE;",
       "      td.tracking = isAr ? 0 : -15;",
@@ -605,7 +634,7 @@
       "          wo.layer.inPoint = tIn; wo.layer.outPoint = tOut;",
       "          addBaseEffects(wo.layer, tIn, [px, baseY]);",
       "          bindMasterCtrl(wo.layer, wordOffset, lineOffset);",
-      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, tIn, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
+      "          if (STYLE_MODE === 'vurgu' && wo.data.is_vurgu) addVurguEffects(wo.layer, tIn, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
       "          xRight = px - (m < gaps.length ? gaps[m] : 0); createdCount++;",
       "        }",
       "      } else {",
@@ -619,7 +648,7 @@
       "          wo.layer.inPoint = tIn; wo.layer.outPoint = tOut;",
       "          addBaseEffects(wo.layer, tIn, [xLeft, baseY]);",
       "          bindMasterCtrl(wo.layer, wordOffset, lineOffset);",
-      "          if (wo.data.is_vurgu) addVurguEffects(wo.layer, tIn, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
+      "          if (STYLE_MODE === 'vurgu' && wo.data.is_vurgu) addVurguEffects(wo.layer, tIn, { left:0, top:wo.rect.top, width:wo.rect.width, height:wo.rect.height }, wo.data.rays);",
       "          xLeft += wo.w + (m < gaps.length ? gaps[m] : 0); createdCount++;",
       "        }",
       "      }",
@@ -854,7 +883,8 @@
           try { if (ex.wav && fs.existsSync(ex.wav)) fs.unlinkSync(ex.wav); } catch (eWav) {}
         }
       }
-      var blocks = buildBlocksFromCues(v.cues || [], v.dil || "en");
+      var styleMode = (el("ed-ae-style-mode") && el("ed-ae-style-mode").value) || "vurgu";
+      var blocks = buildBlocksFromCues(v.cues || [], v.dil || "en", styleMode);
       if (!blocks.length) throw new Error("Altyazı bloğu oluşturulamadı.");
 
       var baseDir = ctx.projectDir || require("os").tmpdir();
@@ -895,6 +925,7 @@
         sizeEmp: sizeEmp,
         yPct: yPct,
         animMode: animMode,
+        styleMode: styleMode,
         safeZone: safeZone
       });
       fs.writeFileSync(jsxPath, jsxCode, "utf8");
@@ -941,6 +972,17 @@
     loadSystemFonts();
     var btn = el("ed-ae-run");
     if (btn) btn.addEventListener("click", runEditorialAe);
+    var styleSel = el("ed-ae-style-mode");
+    var empSizeInp = el("ed-ae-size-emp");
+    if (styleSel && empSizeInp) {
+      var syncStyleUi = function () {
+        var isVurgu = styleSel.value === "vurgu";
+        empSizeInp.disabled = !isVurgu;
+        empSizeInp.style.opacity = isVurgu ? "1" : "0.45";
+      };
+      styleSel.addEventListener("change", syncStyleUi);
+      syncStyleUi();
+    }
     var colInp = el("ed-ae-color");
     var hexInp = el("ed-ae-color-hex");
     if (colInp && hexInp) {
